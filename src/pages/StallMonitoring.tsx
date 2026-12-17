@@ -1,6 +1,10 @@
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../supabase/lib/supabase';
+import { calculateRentalObligation } from '../lib/finance';
+import { getStallPaymentStatus } from '../lib/stall-payment-status';
+import { Pagination } from '../components/Pagination';
+import { usePaginatedItems } from '../lib/usePaginatedItems';
 import '../css/stall-monitoring.css';
 
 interface Stall {
@@ -13,6 +17,7 @@ interface Stall {
   section_name: string | null;
   payment_status: string;
   due_date: string | null;
+  area_sqm: number;
 }
 
 interface OverduePayment {
@@ -29,28 +34,25 @@ interface OverduePayment {
 
 export default function StallMonitoring() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [stalls, setStalls] = useState<Stall[]>([]);
   const [overdueList, setOverdueList] = useState<OverduePayment[]>([]);
   const [sections, setSections] = useState<string[]>([]);
 
-  const [totalStalls, setTotalStalls] = useState(0);
-  const [paidCount, setPaidCount] = useState(0);
-  const [unpaidCount, setUnpaidCount] = useState(0);
-  const [overdueCount, setOverdueCount] = useState(0);
-
   const [searchQuery, setSearchQuery] = useState('');
-  const [sectionFilter, setSectionFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [sectionFilter, setSectionFilter] = useState(() => searchParams.get('section') || 'all');
+  const [statusFilter, setStatusFilter] = useState(() => {
+    const status = searchParams.get('status');
+    return status && ['Occupied', 'Vacant', 'Under Maintenance'].includes(status) ? status : 'all';
+  });
+  const [paymentFilter, setPaymentFilter] = useState(() => {
+    const payment = searchParams.get('payment');
+    return payment && ['Paid', 'Unpaid', 'Overdue'].includes(payment) ? payment : 'all';
+  });
   const [isLoading, setIsLoading] = useState(true);
 
-  useEffect(() => {
-    fetchData();
-  }, []);
-
-  async function fetchData() {
-    setIsLoading(true);
-
+  const fetchData = useCallback(async () => {
     try {
       const [
         { data: stallsData, error: stallsError },
@@ -100,26 +102,12 @@ export default function StallMonitoring() {
           (item) => item.id === stall.section_id
         );
 
-        let paymentStatus = 'Available';
-
-        if (stall.status === 'Occupied' && activeTenant) {
-          if (!activeBill) {
-            paymentStatus = 'Paid';
-          } else {
-            const fixedDay = activeTenant.registration_date ? new Date(activeTenant.registration_date).getDate() : 5;
-            const startObj = new Date(activeBill.month_covered);
-            startObj.setDate(fixedDay);
-            const endObj = new Date(startObj);
-            endObj.setMonth(endObj.getMonth() + 1);
-
-            const graceDays = activeBill.grace_period_days || 3;
-            const penaltyStartDate = new Date(endObj);
-            penaltyStartDate.setDate(penaltyStartDate.getDate() + graceDays);
-            penaltyStartDate.setHours(0, 0, 0, 0);
-
-            paymentStatus = today > penaltyStartDate ? 'Overdue' : 'Pending';
-          }
-        }
+        const paymentStatus = getStallPaymentStatus(
+          stall.status,
+          activeTenant,
+          stallPayments,
+          today
+        );
 
         return {
           id: stall.id,
@@ -130,21 +118,12 @@ export default function StallMonitoring() {
           contact_number: activeTenant?.contact_number || null,
           section_name: section?.section_name || null,
           payment_status: paymentStatus,
-          due_date: activeBill?.due_date || null
+          due_date: activeBill?.due_date || null,
+          area_sqm: Number(stall.area_sqm || 0)
         };
       });
 
       setStalls(mappedStalls);
-      setTotalStalls(mappedStalls.length);
-      setPaidCount(
-        mappedStalls.filter((stall) => stall.payment_status === 'Paid').length
-      );
-      setUnpaidCount(
-        mappedStalls.filter((stall) => stall.payment_status === 'Pending').length
-      );
-      setOverdueCount(
-        mappedStalls.filter((stall) => stall.payment_status === 'Overdue').length
-      );
 
       const dynamicOverdue = (paymentsData || []).filter((payment) => {
         if (payment.status === 'Paid') return false;
@@ -173,10 +152,14 @@ export default function StallMonitoring() {
           (item) => item.id === stall?.section_id
         );
         
+        const obligation = calculateRentalObligation(
+          payment.amount,
+          payment.amount_paid,
+          payment.due_date,
+          payment.grace_period_days || 3
+        );
+        const computedPenalty = Number(payment.penalty) || obligation.penalty;
         const alreadyPaid = Number(payment.amount_paid) || 0;
-        const baseAmount = Number(payment.amount);
-        const remainingBeforePenalty = Math.max(0, baseAmount - alreadyPaid);
-        const computedPenalty = payment.penalty || (remainingBeforePenalty * 0.25);
 
         return {
           id: payment.id,
@@ -200,29 +183,59 @@ export default function StallMonitoring() {
     } finally {
       setIsLoading(false);
     }
-  }
+  }, []);
+
+  useEffect(() => {
+    void fetchData();
+  }, [fetchData]);
 
   const filteredStalls = stalls.filter((stall) => {
     const search = searchQuery.toLowerCase().trim();
 
     const matchesSearch =
       (stall.tenant_name || '').toLowerCase().includes(search) ||
-      stall.stall_number.toLowerCase().includes(search);
+      stall.stall_number.toLowerCase().includes(search) ||
+      (stall.section_name || '').toLowerCase().includes(search) ||
+      (stall.contact_number || '').toLowerCase().includes(search);
 
     const matchesSection =
-      sectionFilter === 'all' || stall.section_name === sectionFilter;
+      sectionFilter === 'all'
+      || (sectionFilter === 'Unassigned' && !stall.section_name)
+      || stall.section_name === sectionFilter;
 
     const matchesStatus =
       statusFilter === 'all' || stall.status === statusFilter;
 
-    return matchesSearch && matchesSection && matchesStatus;
+    const matchesPayment =
+      paymentFilter === 'all'
+      || (paymentFilter === 'Unpaid' && stall.payment_status === 'Pending')
+      || stall.payment_status === paymentFilter;
+
+    return matchesSearch && matchesSection && matchesStatus && matchesPayment;
   });
+  const totalStalls = stalls.length;
+  const availableCount = stalls.filter(stall => stall.status === 'Vacant').length;
+  const occupiedCount = stalls.filter(stall => stall.status === 'Occupied').length;
+  const maintenanceCount = stalls.filter(stall => stall.status === 'Under Maintenance').length;
+  const paidCount = stalls.filter(stall => stall.payment_status === 'Paid').length;
+  const unpaidCount = stalls.filter(stall => stall.payment_status === 'Pending').length;
+  const overdueCount = stalls.filter(stall => stall.payment_status === 'Overdue').length;
+  const hasUnassignedStalls = stalls.some(stall => !stall.section_name);
+  const paginationResetKey = JSON.stringify([
+    searchQuery,
+    sectionFilter,
+    statusFilter,
+    paymentFilter
+  ]);
+  const paginatedStalls = usePaginatedItems(filteredStalls, paginationResetKey);
+  const paginatedOverdue = usePaginatedItems(overdueList, 'overdue');
 
   const exportTable = () => {
     const headers = [
       'Stall #',
       'Tenant',
       'Section',
+      'Stall Status',
       'Contact',
       'Monthly Rent',
       'Payment Status'
@@ -236,10 +249,15 @@ export default function StallMonitoring() {
         stall.stall_number,
         stall.tenant_name || '',
         stall.section_name || '',
+        stall.status === 'Vacant' ? 'Available' : stall.status,
         // ✅ FIX: Add a tab (\t) before the number to force Excel to treat it as TEXT
         stall.contact_number ? `\t${stall.contact_number}` : '',
         stall.monthly_rent,
-        stall.payment_status
+        stall.status === 'Occupied' && stall.tenant_name
+          ? stall.payment_status === 'Pending'
+            ? 'Unpaid'
+            : stall.payment_status
+          : ''
       ];
 
       csvRows.push(
@@ -285,11 +303,11 @@ export default function StallMonitoring() {
           <div className="input-with-icon">
             <i className="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
             <input
-              type="text"
-              placeholder="Search tenant or stall..."
+              type="search"
+              placeholder="Search stall, tenant, section, or contact..."
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
-              aria-label="Search tenant or stall"
+              aria-label="Search stall, tenant, section, or contact"
             />
           </div>
 
@@ -300,51 +318,92 @@ export default function StallMonitoring() {
         </div>
       </div>
 
-      <div className="metric-row">
-        <div className="metric-box">
-          <div className="metric-icon blue">
-            <i className="fa-solid fa-store" aria-hidden="true"></i>
+      <section className="stall-status-overview" aria-labelledby="stall-status-heading">
+        <h2 id="stall-status-heading" className="metric-group-heading">Stall Availability</h2>
+        <div className="metric-row">
+          <div className="metric-box">
+            <div className="metric-icon blue">
+              <i className="fa-solid fa-store" aria-hidden="true"></i>
+            </div>
+            <div className="metric-data">
+              <div className="metric-label">Total Stalls</div>
+              <div className="metric-value">{totalStalls}</div>
+            </div>
           </div>
-          <div className="metric-data">
-            <div className="metric-label">Total Stalls</div>
-            <div className="metric-value">{totalStalls}</div>
-          </div>
-        </div>
 
-        <div className="metric-box">
-          <div className="metric-icon green">
-            <i className="fa-solid fa-check-circle" aria-hidden="true"></i>
+          <div className="metric-box">
+            <div className="metric-icon green">
+              <i className="fa-solid fa-door-open" aria-hidden="true"></i>
+            </div>
+            <div className="metric-data">
+              <div className="metric-label">Available</div>
+              <div className="metric-value">{availableCount}</div>
+            </div>
           </div>
-          <div className="metric-data">
-            <div className="metric-label">Paid</div>
-            <div className="metric-value">{paidCount}</div>
-          </div>
-        </div>
 
-        <div className="metric-box">
-          <div className="metric-icon orange">
-            <i className="fa-solid fa-clock" aria-hidden="true"></i>
+          <div className="metric-box">
+            <div className="metric-icon blue">
+              <i className="fa-solid fa-user-check" aria-hidden="true"></i>
+            </div>
+            <div className="metric-data">
+              <div className="metric-label">Occupied</div>
+              <div className="metric-value">{occupiedCount}</div>
+            </div>
           </div>
-          <div className="metric-data">
-            <div className="metric-label">Unpaid</div>
-            <div className="metric-value">{unpaidCount}</div>
-          </div>
-        </div>
 
-        <div className="metric-box">
-          <div className="metric-icon red">
-            <i className="fa-solid fa-exclamation-triangle" aria-hidden="true"></i>
-          </div>
-          <div className="metric-data">
-            <div className="metric-label">Overdue</div>
-            <div className="metric-value">{overdueCount}</div>
+          <div className="metric-box">
+            <div className="metric-icon orange">
+              <i className="fa-solid fa-screwdriver-wrench" aria-hidden="true"></i>
+            </div>
+            <div className="metric-data">
+              <div className="metric-label">Under Maintenance</div>
+              <div className="metric-value">{maintenanceCount}</div>
+            </div>
           </div>
         </div>
-      </div>
+      </section>
+
+      <section className="payment-status-overview" aria-labelledby="payment-status-heading">
+        <h2 id="payment-status-heading" className="metric-group-heading">Rental Payment Status</h2>
+        <div className="metric-row payment-metric-row">
+          <div className="metric-box">
+            <div className="metric-icon green">
+              <i className="fa-solid fa-circle-check" aria-hidden="true"></i>
+            </div>
+            <div className="metric-data">
+              <div className="metric-label">Paid</div>
+              <div className="metric-value">{paidCount}</div>
+            </div>
+          </div>
+
+          <div className="metric-box">
+            <div className="metric-icon orange">
+              <i className="fa-solid fa-clock" aria-hidden="true"></i>
+            </div>
+            <div className="metric-data">
+              <div className="metric-label">Unpaid</div>
+              <div className="metric-value">{unpaidCount}</div>
+            </div>
+          </div>
+
+          <div className="metric-box">
+            <div className="metric-icon red">
+              <i className="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+            </div>
+            <div className="metric-data">
+              <div className="metric-label">Overdue</div>
+              <div className="metric-value">{overdueCount}</div>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <div className="data-panel">
         <div className="data-header">
-          <h2>Stall Directory</h2>
+          <div className="stall-directory-title">
+            <h2>Stall Directory</h2>
+            <p>Showing {filteredStalls.length} of {totalStalls} stalls</p>
+          </div>
 
           <div className="filters">
             <select
@@ -358,6 +417,7 @@ export default function StallMonitoring() {
                   {section}
                 </option>
               ))}
+              {hasUnassignedStalls && <option value="Unassigned">Unassigned</option>}
             </select>
 
             <select
@@ -368,7 +428,33 @@ export default function StallMonitoring() {
               <option value="all">All Status</option>
               <option value="Occupied">Occupied</option>
               <option value="Vacant">Available</option>
+              <option value="Under Maintenance">Under Maintenance</option>
             </select>
+            <select
+              value={paymentFilter}
+              onChange={(event) => setPaymentFilter(event.target.value)}
+              aria-label="Filter by payment status"
+            >
+              <option value="all">All Payment Status</option>
+              <option value="Paid">Paid</option>
+              <option value="Unpaid">Unpaid</option>
+              <option value="Overdue">Overdue</option>
+            </select>
+            {(searchQuery || sectionFilter !== 'all' || statusFilter !== 'all' || paymentFilter !== 'all') && (
+              <button
+                type="button"
+                className="filter-reset"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSectionFilter('all');
+                  setStatusFilter('all');
+                  setPaymentFilter('all');
+                  setSearchParams({}, { replace: true });
+                }}
+              >
+                Clear filters
+              </button>
+            )}
           </div>
         </div>
 
@@ -385,9 +471,11 @@ export default function StallMonitoring() {
                   <th>Stall #</th>
                   <th>Tenant</th>
                   <th>Section</th>
+                  <th>Stall Area</th>
                   <th>Contact</th>
                   <th>Monthly Rent</th>
-                  <th>Status</th>
+                  <th>Stall Status</th>
+                  <th>Payment Status</th>
                   <th>Actions</th>
                 </tr>
               </thead>
@@ -395,21 +483,28 @@ export default function StallMonitoring() {
               <tbody>
                 {filteredStalls.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="empty-state">
+                    <td colSpan={9} className="empty-state">
                       No stalls found.
                     </td>
                   </tr>
                 ) : (
-                  filteredStalls.map((stall) => {
-                    let badgeClass = 'status-available';
-
-                    if (stall.payment_status === 'Paid') {
-                      badgeClass = 'status-paid';
-                    } else if (stall.payment_status === 'Overdue') {
-                      badgeClass = 'status-overdue';
-                    } else if (stall.payment_status === 'Pending') {
-                      badgeClass = 'status-pending';
-                    }
+                  paginatedStalls.items.map((stall) => {
+                    const stallStatusLabel = stall.status === 'Vacant' ? 'Available' : stall.status;
+                    const stallStatusClass = stall.status === 'Occupied'
+                      ? 'status-occupied'
+                      : stall.status === 'Under Maintenance'
+                        ? 'status-maintenance'
+                        : 'status-available';
+                    const paymentStatusLabel = stall.status === 'Occupied' && stall.tenant_name
+                      ? stall.payment_status === 'Pending'
+                        ? 'Unpaid'
+                        : stall.payment_status
+                      : '—';
+                    const paymentStatusClass = stall.payment_status === 'Paid'
+                      ? 'status-paid'
+                      : stall.payment_status === 'Overdue'
+                        ? 'status-overdue'
+                        : 'status-pending';
 
                     return (
                       <tr key={stall.id}>
@@ -418,25 +513,33 @@ export default function StallMonitoring() {
                         </td>
                         <td>{stall.tenant_name || '—'}</td>
                         <td>{stall.section_name || '—'}</td>
+                        <td>{stall.area_sqm ? `${stall.area_sqm} sqm` : '—'}</td>
                         <td>{stall.contact_number || '—'}</td>
                         <td>₱{formatCurrency(stall.monthly_rent)}</td>
-
                         <td>
-                          <span className={`status-badge ${badgeClass}`}>
-                            {stall.payment_status}
+                          <span className={`status-badge ${stallStatusClass}`}>
+                            {stallStatusLabel}
                           </span>
-
-                          {stall.status === 'Occupied' &&
-                            stall.payment_status !== 'Paid' &&
-                            stall.due_date && (
-                              <div className="sub-text">
-                                Due:{' '}
-                                {new Date(stall.due_date).toLocaleDateString(
-                                  'en-US',
-                                  { month: 'short', day: 'numeric' }
-                                )}
-                              </div>
-                            )}
+                        </td>
+                        <td>
+                          {paymentStatusLabel === '—' ? (
+                            paymentStatusLabel
+                          ) : (
+                            <>
+                              <span className={`status-badge ${paymentStatusClass}`}>
+                                {paymentStatusLabel}
+                              </span>
+                              {stall.payment_status !== 'Paid' && stall.due_date && (
+                                <div className="sub-text">
+                                  Due:{' '}
+                                  {new Date(stall.due_date).toLocaleDateString(
+                                    'en-US',
+                                    { month: 'short', day: 'numeric' }
+                                  )}
+                                </div>
+                              )}
+                            </>
+                          )}
                         </td>
 
                         <td>
@@ -479,6 +582,15 @@ export default function StallMonitoring() {
             </table>
           )}
         </div>
+        {!isLoading && filteredStalls.length > 0 && (
+          <Pagination
+            currentPage={paginatedStalls.currentPage}
+            pageCount={paginatedStalls.pageCount}
+            pageSize={paginatedStalls.pageSize}
+            totalItems={filteredStalls.length}
+            onPageChange={paginatedStalls.setPage}
+          />
+        )}
       </div>
 
       {!isLoading && overdueList.length > 0 && (
@@ -510,7 +622,7 @@ export default function StallMonitoring() {
               </thead>
 
               <tbody>
-                {overdueList.map((overdue) => {
+                {paginatedOverdue.items.map((overdue) => {
                   const todayForCalc = new Date();
                   todayForCalc.setHours(0, 0, 0, 0);
 
@@ -592,6 +704,13 @@ export default function StallMonitoring() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            currentPage={paginatedOverdue.currentPage}
+            pageCount={paginatedOverdue.pageCount}
+            pageSize={paginatedOverdue.pageSize}
+            totalItems={overdueList.length}
+            onPageChange={paginatedOverdue.setPage}
+          />
         </div>
       )}
     </div>
