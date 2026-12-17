@@ -52,6 +52,7 @@
 
 .metric-icon.blue { background: #eff6ff; color: #3b82f6; }
 .metric-icon.green { background: #ecfdf5; color: #10b981; }
+.metric-icon.orange { background: #fff7ed; color: #ea580c; }
 
 .metric-label {
     font-size: 12px;
@@ -315,6 +316,14 @@
     border-color: #cbd5e1;
 }
 
+.stall-item.under-maintenance {
+    background: linear-gradient(180deg, #fffaf5 0%, #ffffff 48px);
+}
+
+.stall-item.under-maintenance:hover {
+    box-shadow: 0 8px 18px rgba(234, 88, 12, 0.10);
+}
+
 .stall-top {
     display: flex;
     justify-content: space-between;
@@ -351,6 +360,11 @@
 .status-badge.occupied {
     background: #fffbeb;
     color: #d97706;
+}
+
+.status-badge.under-maintenance {
+    background: #fff7ed;
+    color: #c2410c;
 }
 
 .stall-middle {

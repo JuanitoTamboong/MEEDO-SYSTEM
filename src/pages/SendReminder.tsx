@@ -94,6 +94,17 @@ export default function SendReminder() {
 
   const handleCopy = () => {
     navigator.clipboard.writeText(message);
+    if (payment?.id) {
+      void supabase.from('payment_reminders')
+        .update({
+          recipient: contactNumber || tenantName,
+          channel: 'Manual',
+          delivery_status: 'Prepared',
+          delivery_result: 'Reminder copied to clipboard for manual delivery.'
+        })
+        .eq('payment_id', payment.id)
+        .then(() => undefined);
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 3000);
   };

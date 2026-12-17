@@ -43,7 +43,7 @@ export default function PayRent() {
 
       // Fetch tenant and get their registration date for the billing cycle
       const { data: tenantData } = await supabase
-        .from('tenants').select('full_name, registration_date').eq('stall_id', stallId).eq('status', 'active').maybeSingle();
+        .from('tenants').select('id, full_name, registration_date').eq('stall_id', stallId).eq('status', 'active').maybeSingle();
       
       const name = tenantData?.full_name || stallData.tenant_name || 'Tenant';
       setTenantName(name);
@@ -51,8 +51,7 @@ export default function PayRent() {
 
       // --- 🛑 STRICT MONTH CHECK 🛑 ---
       const today = new Date();
-      const currentMonth = today.getMonth(); 
-      const currentYear = today.getFullYear();
+      const currentMonthKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`;
 
       // Fetch ALL payments for this stall to manually check dates
       const { data: allPayments } = await supabase
@@ -64,8 +63,8 @@ export default function PayRent() {
       if (allPayments) {
         const alreadyPaidThisMonth = allPayments.some(p => {
           if (!p.month_covered) return false;
-          const coveredDate = new Date(p.month_covered);
-          return coveredDate.getMonth() === currentMonth && coveredDate.getFullYear() === currentYear;
+          const coveredMonth = String(p.month_covered).replace('-partial', '').slice(0, 7);
+          return coveredMonth === currentMonthKey.slice(0, 7);
         });
 
         if (alreadyPaidThisMonth) {
@@ -81,27 +80,22 @@ export default function PayRent() {
       if (unpaidPayments && unpaidPayments.length > 0) {
         setPayment(unpaidPayments[0]);
       } else {
-        // Generate first bill if no records exist
-        const nextMonthDate = new Date(today);
-        nextMonthDate.setMonth(nextMonthDate.getMonth() + 1);
-        
-        const nextMonthStr = nextMonthDate.toISOString().split('T')[0]; 
-        const todayStr = today.toISOString().split('T')[0];
+        const anchorDay = tenantData?.registration_date
+          ? new Date(`${tenantData.registration_date}T00:00:00`).getDate()
+          : today.getDate();
+        const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+        const dueDate = new Date(today.getFullYear(), today.getMonth(), Math.min(anchorDay, daysInMonth));
+        const dueDateStr = `${dueDate.getFullYear()}-${String(dueDate.getMonth() + 1).padStart(2, '0')}-${String(dueDate.getDate()).padStart(2, '0')}`;
 
-        const { data: newPayment, error: createError } = await supabase
-          .from('payments')
-          .upsert([{
-            stall_id: Number(stallId),
-            tenant_name: name,
-            amount: stallData.monthly_rent,
-            due_date: nextMonthStr,       
-            month_covered: todayStr,      
-            status: 'Pending'
-          }], { onConflict: 'stall_id,month_covered' })
-          .select().single();
-
-        if (createError) throw createError;
-        setPayment(newPayment);
+        setPayment({
+          stall_id: Number(stallId),
+          tenant_id: tenantData?.id ?? null,
+          tenant_name: name,
+          amount: stallData.monthly_rent,
+          due_date: dueDateStr,
+          month_covered: currentMonthKey,
+          status: 'Pending'
+        });
       }
     } catch (err: any) {
       setErrorMsg(err.message || "Failed to load payment data.");
@@ -129,48 +123,41 @@ export default function PayRent() {
     setErrorMsg('');
 
     try {
-      const today = new Date();
-      const todayStr = today.toISOString().split('T')[0];
+      let paymentToConfirm = payment;
+      if (!paymentToConfirm.id) {
+        const { data: createdPayment, error: createError } = await supabase
+          .from('payments')
+          .insert([{
+            stall_id: paymentToConfirm.stall_id,
+            tenant_id: paymentToConfirm.tenant_id,
+            tenant_name: paymentToConfirm.tenant_name,
+            amount: paymentToConfirm.amount,
+            due_date: paymentToConfirm.due_date,
+            month_covered: paymentToConfirm.month_covered,
+            status: 'Pending'
+          }])
+          .select()
+          .single();
 
-      // 2. Mark payment as PAID with manual OR
-      const { error: updateError } = await supabase
-        .from('payments')
-        .update({ 
-          status: 'Paid', 
-          payment_date: todayStr, 
-          penalty: 0,
-          receipt_number: trimmedOr // Save manual OR here
-        })
-        .eq('id', payment.id);
+        if (createError) throw createError;
+        paymentToConfirm = createdPayment;
+        setPayment(createdPayment);
+      }
 
-      if (updateError) throw updateError;
+      // 2. Finalize through the authorized Treasury confirmation RPC
+      const { error: confirmError } = await supabase.rpc('confirm_rent_payment', {
+        p_payment_ids: [paymentToConfirm.id],
+        p_receipt_number: trimmedOr
+      });
 
-      // 3. Generate NEXT month payment
-      const currentDueDate = new Date(payment.due_date);
-      const nextMonthDate = new Date(currentDueDate);
-      nextMonthDate.setMonth(nextMonthDate.getMonth() + 1);
-      
-      const nextMonthStr = nextMonthDate.toISOString().split('T')[0]; 
-
-      const { error: upsertError } = await supabase
-        .from('payments')
-        .upsert([{
-          stall_id: Number(stallId),
-          tenant_name: tenantName,
-          amount: payment.amount,
-          due_date: nextMonthStr,
-          month_covered: payment.due_date, 
-          status: 'Pending'
-        }], { onConflict: 'stall_id,month_covered' });
-
-      if (upsertError) throw upsertError;
+      if (confirmError) throw confirmError;
 
       // 4. Audit Log
       await recordAuditLog(
         'Record Rent Payment', 
-        `Recorded rent payment of ₱${payment.amount.toLocaleString(undefined, {minimumFractionDigits: 2})} for stall '${stall.stall_number}' (OR #${trimmedOr}).`, 
+        `Recorded rent payment of ₱${paymentToConfirm.amount.toLocaleString(undefined, {minimumFractionDigits: 2})} for stall '${stall.stall_number}' (OR #${trimmedOr}).`, 
         'Payment', 
-        payment.id
+        paymentToConfirm.id
       );
 
       setIsSuccess(true);

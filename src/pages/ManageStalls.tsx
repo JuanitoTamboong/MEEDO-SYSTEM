@@ -15,8 +15,9 @@ interface Stall {
   stall_number: string;
   section_id: number;
   tenant_name: string | null;
-  status: 'Occupied' | 'Vacant';
+  status: 'Occupied' | 'Vacant' | 'Under Maintenance';
   monthly_rent: number;
+  area_sqm: number;
 }
 
 const icon_list = {
@@ -31,16 +32,24 @@ const getIconClass = (iconName: string) => {
   return icon_list[iconName as keyof typeof icon_list] || 'fa-store';
 };
 
+const getStallStatusClass = (status: Stall['status']) => {
+  if (status === 'Occupied') return 'occupied';
+  if (status === 'Under Maintenance') return 'under-maintenance';
+  return 'vacant';
+};
+
 export default function ManageStalls() {
   const [sections, setSections] = useState<Section[]>([]);
   const [stalls, setStalls] = useState<Stall[]>([]);
   
   const [newSection, setNewSection] = useState({ name: '', icon: '' });
-  const [newStall, setNewStall] = useState({ sectionId: '', rent: '2000' });
+  const [newStall, setNewStall] = useState({ sectionId: '', rent: '2000', area: '0' });
   
   const [confirmModal, setConfirmModal] = useState<{ isOpen: boolean, type: 'section' | 'stall', id: number, name: string, extra?: string } | null>(null);
-  const [editRentModal, setEditRentModal] = useState<{ isOpen: boolean, stallId: number, stallNumber: string, currentRent: number } | null>(null);
+  const [editRentModal, setEditRentModal] = useState<{ isOpen: boolean, stallId: number, stallNumber: string, currentRent: number, area: number, status: 'Occupied' | 'Vacant' | 'Under Maintenance' } | null>(null);
   const [editRentValue, setEditRentValue] = useState('');
+  const [editAreaValue, setEditAreaValue] = useState('');
+  const [editStatusValue, setEditStatusValue] = useState<'Occupied' | 'Vacant' | 'Under Maintenance'>('Vacant');
 
   // 🛑 STATES PARA SA LOADING, SUCCESS AT ERROR
   const [isActionLoading, setIsActionLoading] = useState(false);
@@ -112,13 +121,14 @@ export default function ManageStalls() {
         stall_number: stallNumber,
         section_id: sectionIdNum,
         status: 'Vacant',
-        monthly_rent: Number(newStall.rent)
+        monthly_rent: Number(newStall.rent),
+        area_sqm: Number(newStall.area) || 0
       }]).select();
 
       if (error) throw error;
 
       await recordAuditLog('Add Stall', `Added vacant stall '${stallNumber}'.`, 'Stall', data[0].id);
-      setNewStall({ ...newStall, sectionId: '' });
+      setNewStall({ ...newStall, sectionId: '', area: '0' });
       fetchData();
       setSuccessMsg(`Stall "${stallNumber}" has been successfully created.`);
     } catch (err: any) {
@@ -131,17 +141,29 @@ export default function ManageStalls() {
   const handleEditRent = async () => {
     if (!editRentModal) return;
     const rent = Number(editRentValue);
-    if (rent <= 0) return;
+    const area = Number(editAreaValue);
+    if (rent <= 0 || area < 0) return;
 
     setIsActionLoading(true);
 
     try {
-      const { error } = await supabase.from('stalls').update({ monthly_rent: rent }).eq('id', editRentModal.stallId);
-      if (error) throw error;
+      const { error: rpcError } = await supabase.rpc('update_stall_area_and_rent', {
+        p_stall_id: editRentModal.stallId,
+        p_area_sqm: area,
+        p_monthly_rent: rent
+      });
+      if (rpcError) throw rpcError;
 
-      await supabase.from('payments').update({ amount: rent })
-        .eq('stall_id', editRentModal.stallId)
-        .neq('status', 'Paid');
+      if (editStatusValue !== editRentModal.status) {
+        if (editRentModal.status === 'Occupied') {
+          throw new Error('Vacate or reassign this stall through tenant management before changing its physical status.');
+        }
+        const { error: statusError } = await supabase.rpc('set_stall_status', {
+          p_stall_id: editRentModal.stallId,
+          p_status: editStatusValue
+        });
+        if (statusError) throw statusError;
+      }
 
       await recordAuditLog('Edit Stall Rent', `Updated monthly rent for stall #${editRentModal.stallId} to ₱${rent.toFixed(2)}.`, 'Stall', editRentModal.stallId);
       setEditRentModal(null);
@@ -161,37 +183,32 @@ export default function ManageStalls() {
     try {
       if (confirmModal.type === 'section') {
         const { data: sectionStalls } = await supabase.from('stalls').select('id').eq('section_id', confirmModal.id);
-        
-        if (sectionStalls) {
-          for (const stall of sectionStalls) {
-            const { data: tenants } = await supabase.from('tenants').select('id').eq('stall_id', stall.id);
-            
-            if (tenants) {
-              for (const t of tenants) {
-                await supabase.from('payments').delete().eq('stall_id', stall.id);
-                await supabase.from('contracts').delete().eq('tenant_id', t.id);
-                await supabase.from('tenants').delete().eq('id', t.id);
-              }
-            }
+        const stallIds = (sectionStalls || []).map(stall => stall.id);
+        if (stallIds.length > 0) {
+          const { data: occupied } = await supabase
+            .from('stalls')
+            .select('id')
+            .eq('section_id', confirmModal.id)
+            .neq('status', 'Vacant')
+            .limit(1);
+          if (occupied && occupied.length > 0) {
+            throw new Error('Cannot delete a section that contains occupied or maintenance stalls.');
           }
-          await supabase.from('stalls').delete().eq('section_id', confirmModal.id);
+          const { error: stallDeleteError } = await supabase.from('stalls').delete().in('id', stallIds);
+          if (stallDeleteError) throw stallDeleteError;
         }
 
-        await supabase.from('sections').delete().eq('id', confirmModal.id);
-        await recordAuditLog('Delete Section', `Deleted section #${confirmModal.id} and all connected records.`, 'Section', confirmModal.id);
+        const { error: sectionDeleteError } = await supabase.from('sections').delete().eq('id', confirmModal.id);
+        if (sectionDeleteError) throw sectionDeleteError;
+        await recordAuditLog('Delete Section', `Deleted vacant section #${confirmModal.id}.`, 'Section', confirmModal.id);
       } else {
-        const { data: tenants } = await supabase.from('tenants').select('id').eq('stall_id', confirmModal.id);
-
-        if (tenants) {
-          for (const t of tenants) {
-            await supabase.from('payments').delete().eq('stall_id', confirmModal.id);
-            await supabase.from('contracts').delete().eq('tenant_id', t.id);
-            await supabase.from('tenants').delete().eq('id', t.id);
-          }
+        const { data: stall } = await supabase.from('stalls').select('status').eq('id', confirmModal.id).single();
+        if (!stall || stall.status !== 'Vacant') {
+          throw new Error('Only vacant stalls can be deleted.');
         }
-
-        await supabase.from('stalls').delete().eq('id', confirmModal.id);
-        await recordAuditLog('Delete Stall', `Deleted stall #${confirmModal.id} and all connected records.`, 'Stall', confirmModal.id);
+        const { error: stallDeleteError } = await supabase.from('stalls').delete().eq('id', confirmModal.id);
+        if (stallDeleteError) throw stallDeleteError;
+        await recordAuditLog('Delete Stall', `Deleted vacant stall #${confirmModal.id}.`, 'Stall', confirmModal.id);
       }
 
       await fetchData();
@@ -230,6 +247,13 @@ export default function ManageStalls() {
             <div className="metric-value">{stalls.filter(s => s.status === 'Occupied').length}</div>
           </div>
         </div>
+        <div className="metric-box">
+          <div className="metric-icon orange"><i className="fa-solid fa-screwdriver-wrench"></i></div>
+          <div className="metric-data">
+            <div className="metric-label">Under Maintenance</div>
+            <div className="metric-value">{stalls.filter(s => s.status === 'Under Maintenance').length}</div>
+          </div>
+        </div>
       </div>
 
       <div className="config-grid">
@@ -249,7 +273,7 @@ export default function ManageStalls() {
               />
             </div>
             <div className="input-group" style={{ flex: 2 }}>
-              <label>Icon Category</label>
+              <label>Section Icon</label>
               <select 
                 value={newSection.icon}
                 onChange={e => setNewSection({ ...newSection, icon: e.target.value })}
@@ -291,6 +315,11 @@ export default function ManageStalls() {
                 step="0.01" required 
               />
             </div>
+            <div className="input-group" style={{ flex: 1 }}>
+              <label>Stall Area (sqm)</label>
+              <input type="number" min="0" step="0.01" value={newStall.area}
+                onChange={e => setNewStall({ ...newStall, area: e.target.value })} />
+            </div>
             <button type="submit" className="btn-primary outline" disabled={isActionLoading}>
               {isActionLoading ? 'Adding...' : <><i className="fa-solid fa-plus"></i> Add</>}
             </button>
@@ -310,6 +339,7 @@ export default function ManageStalls() {
             const sectionStalls = stalls.filter(s => s.section_id === section.id);
             const available = sectionStalls.filter(s => s.status === 'Vacant').length;
             const occupied = sectionStalls.filter(s => s.status === 'Occupied').length;
+            const maintenance = sectionStalls.filter(s => s.status === 'Under Maintenance').length;
             
             return (
               <div key={section.id} className="section-block">
@@ -321,7 +351,8 @@ export default function ManageStalls() {
                       <div className="section-stats">
                         <span>{sectionStalls.length} total</span> &middot; 
                         <span className="text-green"> {available} available</span> &middot; 
-                        <span className="text-orange"> {occupied} occupied</span>
+                        <span className="text-orange"> {occupied} occupied</span> &middot;
+                        <span> {maintenance} maintenance</span>
                       </div>
                     </div>
                   </div>
@@ -341,12 +372,22 @@ export default function ManageStalls() {
                       <div className="empty-row">No stalls added to this section yet.</div>
                     ) : (
                       sectionStalls.map(stall => (
-                        <div key={stall.id} className={`stall-item ${stall.status.toLowerCase()}`}>
+                        <div key={stall.id} className={`stall-item ${getStallStatusClass(stall.status)}`}>
                           <div className="stall-top">
                             <div className="stall-id">{stall.stall_number}</div>
-                            <div className={`status-badge ${stall.status.toLowerCase()}`}>
-                              <i className={`fa-solid ${stall.status === 'Occupied' ? 'fa-circle-check' : 'fa-circle'}`}></i>
-                              {stall.status === 'Occupied' ? 'Occupied' : 'Available'}
+                            <div className={`status-badge ${getStallStatusClass(stall.status)}`}>
+                              <i className={`fa-solid ${
+                                stall.status === 'Occupied'
+                                  ? 'fa-circle-check'
+                                  : stall.status === 'Under Maintenance'
+                                    ? 'fa-screwdriver-wrench'
+                                    : 'fa-circle'
+                              }`}></i>
+                              {stall.status === 'Occupied'
+                                ? 'Occupied'
+                                : stall.status === 'Under Maintenance'
+                                  ? 'Under Maintenance'
+                                  : 'Available'}
                             </div>
                           </div>
                           <div className="stall-middle">
@@ -359,13 +400,18 @@ export default function ManageStalls() {
                           <div className="stall-bottom">
                             <button 
                               className="btn-text" 
-                              onClick={() => { setEditRentModal({ isOpen: true, stallId: stall.id, stallNumber: stall.stall_number, currentRent: stall.monthly_rent }); setEditRentValue(stall.monthly_rent.toString()); }}
+                              onClick={() => {
+                                setEditRentModal({ isOpen: true, stallId: stall.id, stallNumber: stall.stall_number, currentRent: stall.monthly_rent, area: stall.area_sqm || 0, status: stall.status });
+                                setEditRentValue(stall.monthly_rent.toString());
+                                setEditAreaValue((stall.area_sqm || 0).toString());
+                                setEditStatusValue(stall.status);
+                              }}
                             >
-                              <i className="fa-solid fa-pen"></i> Edit Rent
+                              <i className="fa-solid fa-pen"></i> Edit Stall
                             </button>
                             <button 
                               className="btn-text danger"
-                              onClick={() => setConfirmModal({ isOpen: true, type: 'stall', id: stall.id, name: stall.stall_number, extra: 'WARNING: Deleting this will also wipe out the tenant, contract, and payment history connected to this stall.' })}
+                              onClick={() => setConfirmModal({ isOpen: true, type: 'stall', id: stall.id, name: stall.stall_number, extra: 'Only vacant stalls can be deleted. Tenant and financial history will be preserved.' })}
                             >
                               <i className="fa-solid fa-trash"></i> Delete
                             </button>
@@ -405,8 +451,8 @@ export default function ManageStalls() {
         <div className="modal-backdrop active" onClick={(e) => { if (e.target === e.currentTarget) setEditRentModal(null) }}>
           <div className="modal-box">
             <div className="modal-icon info-icon"><i className="fa-solid fa-pen"></i></div>
-            <h3>Edit Monthly Rent</h3>
-            <p>Update the base rent price for this stall.</p>
+            <h3>Edit Stall Information</h3>
+            <p>Update stall area, rental rate, and physical status.</p>
             <div className="modal-details">
               Stall: <strong>{editRentModal.stallNumber}</strong>
             </div>
@@ -420,6 +466,33 @@ export default function ManageStalls() {
                 onChange={(e) => setEditRentValue(e.target.value)}
                 style={{ width: '100%', padding: '10px', border: '1px solid #d1d5db', borderRadius: '4px' }}
               />
+            </div>
+            <div className="input-group" style={{ marginBottom: '12px' }}>
+              <label>Total Area (sqm)</label>
+              <input type="number" min="0" step="0.01" value={editAreaValue}
+                onChange={event => setEditAreaValue(event.target.value)}
+                style={{ width: '100%', padding: '10px', border: '1px solid #d1d5db', borderRadius: '4px' }} />
+            </div>
+            <div className="input-group" style={{ marginBottom: '24px' }}>
+              <label>Physical Stall Status</label>
+              <select
+                value={editStatusValue}
+                onChange={event => setEditStatusValue(event.target.value as 'Occupied' | 'Vacant' | 'Under Maintenance')}
+                disabled={editRentModal.status === 'Occupied'}
+                style={{ width: '100%', padding: '10px', border: '1px solid #d1d5db', borderRadius: '4px' }}
+              >
+                {editRentModal.status === 'Occupied'
+                  ? <option value="Occupied">Occupied</option>
+                  : (
+                    <>
+                      <option value="Vacant">Available / Vacant</option>
+                      <option value="Under Maintenance">Under Maintenance</option>
+                    </>
+                  )}
+              </select>
+              {editRentModal.status === 'Occupied' && (
+                <small>Vacate the tenant first to change this stall's physical status.</small>
+              )}
             </div>
             <div className="modal-actions">
               <button className="btn-cancel" onClick={() => setEditRentModal(null)} disabled={isActionLoading}>Cancel</button>

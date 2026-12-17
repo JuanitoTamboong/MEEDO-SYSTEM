@@ -246,13 +246,14 @@ export default function RegisterTenant() {
 
       const firstPayment = {
         stall_id: selectedStall.id,
+        tenant_id: tenantData.id,
         tenant_name: formData.full_name.trim(),
         amount: selectedStall.monthly_rent,
         payment_date: dateKey(regDateOnly), // ✅ FIX: Uses manual registration date
         due_date: dateKey(regDateOnly),
         month_covered: monthKey(regMonthFirst),
-        status: 'Paid',
-        receipt_number: trimmedOr
+        status: 'Pending',
+        receipt_number: null
       };
 
       const pendingBills: any[] = [];
@@ -274,8 +275,18 @@ export default function RegisterTenant() {
         cursor.setMonth(cursor.getMonth() + 1);
       }
 
-      const { error: firstPayErr } = await supabase.from('payments').insert([firstPayment]);
+      const { data: firstPaymentData, error: firstPayErr } = await supabase
+        .from('payments')
+        .insert([firstPayment])
+        .select()
+        .single();
       if (firstPayErr) throw firstPayErr;
+
+      const { error: confirmError } = await supabase.rpc('confirm_rent_payment', {
+        p_payment_ids: [firstPaymentData.id],
+        p_receipt_number: trimmedOr
+      });
+      if (confirmError) throw confirmError;
 
       if (pendingBills.length > 0) {
         const { error: billErr } = await supabase.from('payments').insert(pendingBills);

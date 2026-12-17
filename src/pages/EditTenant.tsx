@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams, useNavigate } from 'react-router-dom';
 import { supabase } from '../supabase/lib/supabase';
 import { recordAuditLog } from '../supabase/lib/audit';
+import { calculateRentalObligation } from '../lib/finance';
 import '../css/register-tenants.css';
 
 interface Stall {
@@ -251,35 +252,23 @@ export default function EditTenant() {
         const newAnchorDay = regDateOnly.getDate();
         const newRegMonthStr = `${regDateOnly.getFullYear()}-${String(regDateOnly.getMonth() + 1).padStart(2, '0')}-01`;
 
-        const { data: oldBills } = await supabase
-          .from('payments')
-          .select('*')
-          .eq('stall_id', newStallId);
-
-        let existingOr = '000000';
         let latestPaidAmount = selectedStallDetails?.monthly_rent || 0;
 
-        if (oldBills && oldBills.length > 0) {
-          for (const bill of oldBills) {
-            if (bill.status === 'Paid' && bill.receipt_number && bill.receipt_number !== '000000') {
-              existingOr = bill.receipt_number;
-              latestPaidAmount = bill.amount;
-            }
+        const { data: existingBills } = await supabase
+          .from('payments')
+          .select('id, status')
+          .eq('stall_id', newStallId)
+          .neq('status', 'Paid');
+
+        if (existingBills) {
+          for (const bill of existingBills) {
+            await supabase.from('payments').update({
+              tenant_id: tenantId,
+              tenant_name: formData.full_name.trim(),
+              due_date: newRegMonthStr
+            }).eq('id', bill.id);
           }
         }
-
-        await supabase.from('payments').delete().eq('stall_id', newStallId);
-
-        await supabase.from('payments').insert([{
-          stall_id: newStallId,
-          tenant_name: formData.full_name.trim(),
-          amount: latestPaidAmount,
-          payment_date: formData.registration_date,
-          due_date: formData.registration_date,
-          month_covered: newRegMonthStr,
-          status: 'Paid',
-          receipt_number: existingOr
-        }]);
 
         let cursor = new Date(regDateOnly.getFullYear(), regDateOnly.getMonth(), 1);
         cursor.setMonth(cursor.getMonth() + 1);
@@ -308,7 +297,12 @@ export default function EditTenant() {
 
           if (today > penaltyStartDate) {
             billStatus = 'Overdue';
-            penaltyAmount = latestPaidAmount * 0.25;
+            penaltyAmount = calculateRentalObligation(
+              latestPaidAmount,
+              0,
+              dueDateStr,
+              3
+            ).penalty;
           }
 
           newPendingBills.push({

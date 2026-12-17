@@ -191,7 +191,7 @@ html {
 
 /* Admin Profile Card */
 .sidebar .admin {
-    margin-top: auto;
+    margin-top: 0;
     background: #ffffff;
     border: 1px solid #e2e8f0;
     border-radius: 8px;

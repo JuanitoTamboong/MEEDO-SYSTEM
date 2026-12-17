@@ -1,16 +1,25 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../supabase/lib/supabase';
 import { recordAuditLog } from '../supabase/lib/audit';
+import { calculateRentalObligation } from '../lib/finance';
+import { Pagination } from '../components/Pagination';
+import { usePaginatedItems } from '../lib/usePaginatedItems';
 import '../css/contracts.css';
 
 export default function Contracts() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   const [contracts, setContracts] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState(() => {
+    const requestedStatus = searchParams.get('status')?.toLowerCase();
+    return requestedStatus && ['active', 'expired', 'no contract', 'terminated', 'processing', 'pending'].includes(requestedStatus)
+      ? requestedStatus
+      : 'all';
+  });
 
   const [extendModalOpen, setExtendModalOpen] = useState(false);
   const [undoModalOpen, setUndoModalOpen] = useState(false);
@@ -22,6 +31,7 @@ export default function Contracts() {
   const [unpaidBillsList, setUnpaidBillsList] = useState<any[]>([]);
 
   const [newEndDate, setNewEndDate] = useState('');
+  const [newStartDate, setNewStartDate] = useState('');
   const [chargeRenewalFee, setChargeRenewalFee] = useState(false);
   const [renewalFeeAmount, setRenewalFeeAmount] = useState("100"); 
   const [extendOrNumber, setExtendOrNumber] = useState('');
@@ -69,7 +79,7 @@ export default function Contracts() {
             today.setHours(0, 0, 0, 0);
             const endDate = endDateStr ? new Date(endDateStr) : null;
 
-            if (endDate && endDate < today) {
+            if (existingContract.status === 'Active' && endDate && endDate < today) {
               contractStatus = 'Expired';
               renewalFeePaid = false; 
             } else {
@@ -93,7 +103,6 @@ export default function Contracts() {
             .reduce((sum, p) => {
               const alreadyPaid = Number(p.amount_paid) || 0;
               const baseAmount = Number(p.amount);
-              const remainingBeforePenalty = Math.max(0, baseAmount - alreadyPaid);
               
               const fixedDay = t.registration_date ? new Date(t.registration_date).getDate() : 5;
               const startObj = new Date(p.month_covered);
@@ -111,9 +120,9 @@ export default function Contracts() {
               let computedPenalty = Number(p.penalty) || 0;
 
               if (today > penaltyStartDate && p.status === 'Pending' && computedPenalty === 0) {
-                computedPenalty = remainingBeforePenalty * 0.25;
+                computedPenalty = calculateRentalObligation(p.amount, p.amount_paid, p.due_date, p.grace_period_days || 3).penalty;
               } else if (p.status === 'Overdue' && computedPenalty === 0) {
-                computedPenalty = remainingBeforePenalty * 0.25;
+                computedPenalty = calculateRentalObligation(p.amount, p.amount_paid, p.due_date, p.grace_period_days || 3).penalty;
               }
 
               return sum + baseAmount + computedPenalty - alreadyPaid;
@@ -168,7 +177,9 @@ export default function Contracts() {
     setChargeRenewalFee(false);
     setRenewalFeeAmount("100");
 
-    const baseDate = contract.end_date ? new Date(contract.end_date) : new Date();
+    const todayStr = new Date().toISOString().split('T')[0];
+    setNewStartDate(contract.start_date || todayStr);
+    const baseDate = contract.end_date ? new Date(contract.end_date) : new Date(todayStr);
     baseDate.setFullYear(baseDate.getFullYear() + 5);
     setNewEndDate(baseDate.toISOString().split('T')[0]);
 
@@ -178,8 +189,19 @@ export default function Contracts() {
   const handleExtendContract = async () => {
     if (!selectedContract) return;
 
+    const isTempContract = selectedContract.id.toString().startsWith('temp-');
+    if (isTempContract && !newStartDate) {
+      setErrorMsg('Please select a contract start date before submitting for processing.');
+      return;
+    }
+
     if (!newEndDate) {
       setErrorMsg("Please select a new end date before saving.");
+      return;
+    }
+
+    if (isTempContract && new Date(`${newEndDate}T00:00:00`) <= new Date(`${newStartDate}T00:00:00`)) {
+      setErrorMsg('The contract end date must be later than its start date.');
       return;
     }
 
@@ -214,7 +236,6 @@ export default function Contracts() {
 
     try {
       let targetContractId = selectedContract.id;
-      const isTempContract = selectedContract.id.toString().startsWith('temp-');
 
       let finalStartDate = selectedContract.start_date;
       const todayStr = new Date().toISOString().split('T')[0];
@@ -224,21 +245,33 @@ export default function Contracts() {
       }
 
       if (isTempContract) {
+        finalStartDate = newStartDate;
+        const { data: conflictingContracts, error: conflictError } = await supabase
+          .from('contracts')
+          .select('id, tenant_id')
+          .eq('stall_id', selectedContract.stall_id)
+          .in('status', ['Active', 'Processing', 'Pending'])
+          .neq('tenant_id', selectedContract.tenant_id)
+          .limit(1);
+        if (conflictError) throw conflictError;
+        if (conflictingContracts && conflictingContracts.length > 0) {
+          throw new Error('This stall already has an active or processing contract with another tenant.');
+        }
         const { data: newContract, error: createError } = await supabase.from('contracts').insert([{
           tenant_id: selectedContract.tenant_id,
           stall_id: selectedContract.stall_id,
           start_date: finalStartDate,
           end_date: newEndDate,
-          status: 'Active',
-          renewal_fee: chargeRenewalFee ? parsedFee : 0,
-          renewal_fee_paid: chargeRenewalFee,
-          renewal_fee_receipt: chargeRenewalFee ? trimmedOr : null
+          status: 'Processing',
+          renewal_fee: 0,
+          renewal_fee_paid: false,
+          renewal_fee_receipt: null
         }]).select().single();
 
         if (createError) throw createError;
         targetContractId = newContract.id;
       } else {
-        await supabase.from('contracts').update({ 
+        const { error: updateError } = await supabase.from('contracts').update({
           start_date: finalStartDate,
           end_date: newEndDate, 
           status: 'Active',
@@ -246,29 +279,35 @@ export default function Contracts() {
           renewal_fee_paid: chargeRenewalFee,
           renewal_fee_receipt: chargeRenewalFee ? trimmedOr : null
         }).eq('id', targetContractId);
+        if (updateError) throw updateError;
 
-        await supabase.from('contract_extensions').insert([{
+        const { error: extensionError } = await supabase.from('contract_extensions').insert([{
           contract_id: targetContractId,
           previous_end_date: selectedContract.end_date,
           new_end_date: newEndDate,
           months: 0
         }]);
+        if (extensionError) throw extensionError;
       }
 
       await recordAuditLog(
-        'Extend Contract',
-        `Extended contract for ${selectedContract.full_name} to ${newEndDate}.` +
-          (chargeRenewalFee ? ` Collected renewal fee ₱${parsedFee} (OR #${trimmedOr}).` : ''),
+        isTempContract ? 'Start Contract Processing' : 'Extend Contract',
+        isTempContract
+          ? `Started contract processing for ${selectedContract.full_name} from ${finalStartDate} to ${newEndDate}.`
+          : `Extended contract for ${selectedContract.full_name} to ${newEndDate}.` +
+            (chargeRenewalFee ? ` Collected renewal fee ₱${parsedFee} (OR #${trimmedOr}).` : ''),
         'Contract',
         typeof targetContractId === 'number' ? targetContractId : undefined
       );
 
       setExtendModalOpen(false);
-      setSuccessMsg(
-        `Contract extended to ${new Date(newEndDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}.` +
-        (chargeRenewalFee ? ` Renewal fee of ₱${parsedFee} recorded.` : '')
+      setSuccessMsg(isTempContract
+        ? `Contract processing started for ${selectedContract.full_name}. Review the contract and activate it when approved.`
+        : `Contract extended to ${new Date(newEndDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}.` +
+          (chargeRenewalFee ? ` Renewal fee of ₱${parsedFee} recorded.` : '')
       );
       setNewEndDate('');
+      setNewStartDate('');
       setExtendOrNumber('');
       setChargeRenewalFee(false);
       setRenewalFeeAmount("100");
@@ -276,6 +315,49 @@ export default function Contracts() {
 
     } catch (err: any) {
       setErrorMsg(err.message);
+    } finally {
+      setIsActionLoading(false);
+    }
+  };
+
+  const handleActivateContract = async (contract: {
+    id: number;
+    status: string;
+    full_name: string;
+    start_date: string | null;
+    end_date: string | null;
+  }) => {
+    if (!['Processing', 'Pending'].includes(contract.status)) {
+      setErrorMsg('Only contracts awaiting review can be activated.');
+      return;
+    }
+
+    if (!window.confirm(`Approve and activate the contract for ${contract.full_name}?`)) return;
+
+    setIsActionLoading(true);
+    try {
+      const { data, error } = await supabase
+        .from('contracts')
+        .update({ status: 'Active' })
+        .eq('id', contract.id)
+        .in('status', ['Processing', 'Pending'])
+        .select('id')
+        .maybeSingle();
+
+      if (error) throw error;
+      if (!data) throw new Error('This contract is no longer awaiting review. Refresh the contract list and try again.');
+
+      await recordAuditLog(
+        'Activate Contract',
+        `Approved and activated the contract for ${contract.full_name} (${contract.start_date} to ${contract.end_date}).`,
+        'Contract',
+        contract.id
+      );
+
+      setSuccessMsg(`Contract for ${contract.full_name} is now active.`);
+      await fetchContracts();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to activate this contract.');
     } finally {
       setIsActionLoading(false);
     }
@@ -295,7 +377,6 @@ export default function Contracts() {
     const relevantBills = (unpaid || []).map(bill => {
       const alreadyPaid = Number(bill.amount_paid) || 0;
       const baseAmount = Number(bill.amount);
-      const remainingBeforePenalty = Math.max(0, baseAmount - alreadyPaid);
       
       const fixedDay = contract.registration_date ? new Date(contract.registration_date).getDate() : 5;
       const startObj = new Date(bill.month_covered);
@@ -314,10 +395,10 @@ export default function Contracts() {
       let newStatus = bill.status;
 
       if (today > penaltyStartDate && bill.status === 'Pending' && computedPenalty === 0) {
-        computedPenalty = remainingBeforePenalty * 0.25;
+        computedPenalty = calculateRentalObligation(bill.amount, bill.amount_paid, bill.due_date, bill.grace_period_days || 3).penalty;
         newStatus = 'Overdue';
       } else if (bill.status === 'Overdue' && computedPenalty === 0) {
-        computedPenalty = remainingBeforePenalty * 0.25;
+        computedPenalty = calculateRentalObligation(bill.amount, bill.amount_paid, bill.due_date, bill.grace_period_days || 3).penalty;
       }
 
       return {
@@ -363,23 +444,17 @@ export default function Contracts() {
         return;
       }
 
-      const todayStr = new Date().toISOString().split('T')[0];
       const billsToPay = unpaidBillsList.slice(0, payMonths);
+      const payableIds = billsToPay
+        .filter((bill: any) => !String(bill.month_covered).includes('-partial'))
+        .map((bill: any) => bill.id);
+      if (payableIds.length === 0) throw new Error('No payable rental months are available.');
 
-      for (const bill of billsToPay) {
-        if (String(bill.month_covered).includes('-partial')) continue;
-
-        const penaltyAmount = bill.status === 'Overdue' ? bill.penalty : 0;
-        const totalPaid = Number(bill.amount) + Number(penaltyAmount);
-
-        await supabase.from('payments').update({
-          status: 'Paid',
-          payment_date: todayStr,
-          penalty: penaltyAmount,
-          amount_paid: totalPaid,
-          receipt_number: trimmedOr
-        }).eq('id', bill.id);
-      }
+      const { error: confirmError } = await supabase.rpc('confirm_rent_payment', {
+        p_payment_ids: payableIds,
+        p_receipt_number: trimmedOr
+      });
+      if (confirmError) throw confirmError;
 
       const actualTotalPaid = billsToPay.reduce((sum, b) => sum + Number(b.amount) + (b.status === 'Overdue' ? Number(b.penalty) : 0), 0);
 
@@ -477,10 +552,6 @@ export default function Contracts() {
       .order('month_covered', { ascending: true });
 
     const filtered = (data || []).map(payment => {
-      const alreadyPaid = Number(payment.amount_paid) || 0;
-      const baseAmount = Number(payment.amount);
-      const remainingBeforePenalty = Math.max(0, baseAmount - alreadyPaid);
-      
       const fixedDay = contract.registration_date ? new Date(contract.registration_date).getDate() : 5;
       const startObj = new Date(payment.month_covered);
       startObj.setDate(fixedDay);
@@ -498,10 +569,10 @@ export default function Contracts() {
       let currentStatus = payment.status;
 
       if (today > penaltyStartDate && payment.status === 'Pending' && computedPenalty === 0) {
-        computedPenalty = remainingBeforePenalty * 0.25;
+        computedPenalty = calculateRentalObligation(payment.amount, payment.amount_paid, payment.due_date, payment.grace_period_days || 3).penalty;
         currentStatus = 'Overdue';
       } else if (payment.status === 'Overdue' && computedPenalty === 0) {
-        computedPenalty = remainingBeforePenalty * 0.25;
+        computedPenalty = calculateRentalObligation(payment.amount, payment.amount_paid, payment.due_date, payment.grace_period_days || 3).penalty;
       }
 
       return {
@@ -535,9 +606,19 @@ export default function Contracts() {
     const matchesStatus = statusFilter === 'all' || c.status.toLowerCase() === statusFilter;
     return matchesSearch && matchesStatus;
   });
+  const paginatedContracts = usePaginatedItems(
+    filteredContracts,
+    JSON.stringify([searchQuery, statusFilter])
+  );
+  const paginatedContractDetails = usePaginatedItems(
+    contractDetails,
+    String(selectedContract?.id ?? 'none')
+  );
 
   const activeCount = contracts.filter(c => c.status === 'Active').length;
   const expiredCount = contracts.filter(c => c.status === 'Expired').length;
+  const processingCount = contracts.filter(c => ['Processing', 'Pending'].includes(c.status)).length;
+  const isStartingContract = Boolean(selectedContract?.id?.toString().startsWith('temp-'));
 
   const totalPaid = contracts.reduce((sum, c) => sum + c.paid_total, 0);
   const totalBalance = contracts.reduce((sum, c) => sum + c.remaining_total, 0);
@@ -593,6 +674,10 @@ export default function Contracts() {
           <div className="metric-icon red"><i className="fa-solid fa-clock-rotate-left"></i></div>
           <div className="metric-data"><div className="metric-label">Expired</div><div className="metric-value">{expiredCount}</div></div>
         </div>
+        <div className="metric-box">
+          <div className="metric-icon orange"><i className="fa-solid fa-hourglass-half"></i></div>
+          <div className="metric-data"><div className="metric-label">Processing</div><div className="metric-value">{processingCount}</div></div>
+        </div>
 
         <div className="metric-box">
           <div className="metric-icon" style={{ background: '#ecfdf5', color: '#059669' }}><i className="fa-solid fa-wallet"></i></div>
@@ -623,6 +708,8 @@ export default function Contracts() {
               <option value="all">All statuses</option>
               <option value="active">Active</option>
               <option value="expired">Expired</option>
+              <option value="processing">Processing</option>
+              <option value="pending">Pending</option>
               <option value="no contract">No Contract</option>
               <option value="terminated">Terminated</option>
             </select>
@@ -645,7 +732,7 @@ export default function Contracts() {
               {filteredContracts.length === 0 ? (
                 <tr><td colSpan={6} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>No contracts found.</td></tr>
               ) : (
-                filteredContracts.map(c => (
+                paginatedContracts.items.map(c => (
                   <tr key={c.id}>
                     <td>
                       <div className="tenant-name">{c.full_name}</div>
@@ -688,9 +775,20 @@ export default function Contracts() {
                         <span className="text-muted">View Only</span>
                       ) : (
                         <div className="action-buttons">
-                          <button className="btn-extend" onClick={() => openExtendModal(c)}>
-                            <i className="fa-solid fa-calendar-plus"></i> Renew Contract
-                          </button>
+                          {['Processing', 'Pending'].includes(c.status) ? (
+                            <button
+                              className="btn-extend"
+                              onClick={() => handleActivateContract(c)}
+                              disabled={isActionLoading}
+                            >
+                              <i className="fa-solid fa-circle-check"></i> Approve & Activate
+                            </button>
+                          ) : (
+                            <button className="btn-extend" onClick={() => openExtendModal(c)}>
+                              <i className="fa-solid fa-calendar-plus"></i>
+                              {c.status === 'No Contract' ? 'Start Processing' : 'Renew Contract'}
+                            </button>
+                          )}
 
                           {Number(c.remaining_total) > 0 && (
                             <button
@@ -702,13 +800,15 @@ export default function Contracts() {
                             </button>
                           )}
 
-                          <button className="btn-icon" title="View Payment History" onClick={() => handleViewDetails(c)}>
-                            <i className="fa-solid fa-eye"></i>
+                          <button className="btn-icon payment-history-view" title="View Payment History" aria-label="View Payment History" onClick={() => handleViewDetails(c)}>
+                            <i className="fa-solid fa-eye" aria-hidden="true"></i>
                           </button>
 
-                          <button className="btn-icon danger" onClick={() => { setSelectedContract(c); setUndoModalOpen(true); }}>
-                            <i className="fa-solid fa-rotate-left"></i>
-                          </button>
+                          {['Active', 'Expired'].includes(c.status) && (
+                            <button className="btn-icon danger" onClick={() => { setSelectedContract(c); setUndoModalOpen(true); }}>
+                              <i className="fa-solid fa-rotate-left"></i>
+                            </button>
+                          )}
                         </div>
                       )}
                     </td>
@@ -718,6 +818,13 @@ export default function Contracts() {
             </tbody>
           </table>
         </div>
+        <Pagination
+          currentPage={paginatedContracts.currentPage}
+          pageCount={paginatedContracts.pageCount}
+          pageSize={paginatedContracts.pageSize}
+          totalItems={filteredContracts.length}
+          onPageChange={paginatedContracts.setPage}
+        />
       </div>
 
       {extendModalOpen && selectedContract && (
@@ -725,28 +832,50 @@ export default function Contracts() {
           <div className="modal-box" style={{ maxWidth: '500px', width: '100%' }}>
             <div className="modal-content-scroll">
               <div className="modal-icon info-icon"><i className="fa-solid fa-file-contract"></i></div>
-              <h3>Renew Contract</h3>
-              <p>Set the new expiration date for this contract and record the renewal fee.</p>
+            <h3>{isStartingContract ? 'Start Contract Processing' : 'Renew Contract'}</h3>
+            <p>
+              {isStartingContract
+                ? 'Enter the proposed contract dates. The contract will remain pending review until approved.'
+                : 'Set the new expiration date for this contract and record the renewal fee.'}
+            </p>
               <div className="modal-details">
                 <div><strong>Tenant:</strong> {selectedContract.full_name}</div>
                 <div><strong>Stall:</strong> {selectedContract.stall_number}</div>
                 <div><strong>Current Expiration:</strong> {selectedContract.end_date ? new Date(selectedContract.end_date).toLocaleDateString() : 'No contract yet'}</div>
               </div>
 
+            {isStartingContract && (
               <div className="input-group" style={{ marginBottom: '16px', marginTop: '16px' }}>
-                <label style={{ fontWeight: 600, color: '#334155' }}>New Expiration Date</label>
+                <label style={{ fontWeight: 600, color: '#334155' }}>Contract Start Date</label>
+                <input
+                  type="date"
+                  value={newStartDate}
+                  onChange={(e) => setNewStartDate(e.target.value)}
+                  required
+                  style={{ padding: '12px', fontSize: '16px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+                />
+              </div>
+            )}
+
+              <div className="input-group" style={{ marginBottom: '16px', marginTop: '16px' }}>
+              <label style={{ fontWeight: 600, color: '#334155' }}>
+                {isStartingContract ? 'Contract End Date' : 'New Expiration Date'}
+              </label>
                 <input
                   type="date"
                   value={newEndDate}
                   onChange={(e) => setNewEndDate(e.target.value)}
+                required
                   style={{ padding: '12px', fontSize: '16px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
                 />
                 <small style={{ color: '#64748b', fontSize: '11px', marginTop: '4px', display: 'block' }}>
-                  Auto-set to 5 years from today/current end date.
+                {isStartingContract
+                  ? 'Default duration is 5 years; adjust the date to match the proposed agreement.'
+                  : 'Auto-set to 5 years from today/current end date.'}
                 </small>
               </div>
 
-              <div style={{ marginBottom: '16px', padding: '12px', background: '#f8fafc', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+            {!isStartingContract && <div style={{ marginBottom: '16px', padding: '12px', background: '#f8fafc', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 600, color: '#334155' }}>
                   <input
                     type="checkbox"
@@ -768,9 +897,9 @@ export default function Contracts() {
                     />
                   </div>
                 )}
-              </div>
+              </div>}
 
-              {chargeRenewalFee && (
+              {!isStartingContract && chargeRenewalFee && (
                 <div className="input-group" style={{ marginBottom: '16px' }}>
                   <label>Official Receipt No. <span style={{ color: '#dc2626' }}>*</span></label>
                   <input
@@ -794,9 +923,9 @@ export default function Contracts() {
               <button
                 className="btn-primary"
                 onClick={handleExtendContract}
-                disabled={isActionLoading || (chargeRenewalFee && !extendOrNumber.trim())}
+                disabled={isActionLoading || (!isStartingContract && chargeRenewalFee && !extendOrNumber.trim())}
               >
-                {isActionLoading ? 'Saving...' : 'Save Renewal'}
+                {isActionLoading ? 'Saving...' : isStartingContract ? 'Submit for Processing' : 'Save Renewal'}
               </button>
             </div>
           </div>
@@ -1002,7 +1131,7 @@ export default function Contracts() {
                     {contractDetails.length === 0 ? (
                       <tr><td colSpan={6} style={{ textAlign: 'center', padding: '24px', color: '#94a3b8' }}>No rent payments recorded for this contract period.</td></tr>
                     ) : (
-                      contractDetails.map(p => (
+                      paginatedContractDetails.items.map(p => (
                         <tr key={p.id} style={{ background: p.isRenewal ? '#f0fdf4' : 'transparent' }}>
                           <td>
                             {p.isRenewal ? (
@@ -1061,6 +1190,13 @@ export default function Contracts() {
                   </tbody>
                 </table>
               </div>
+              <Pagination
+                currentPage={paginatedContractDetails.currentPage}
+                pageCount={paginatedContractDetails.pageCount}
+                pageSize={paginatedContractDetails.pageSize}
+                totalItems={contractDetails.length}
+                onPageChange={paginatedContractDetails.setPage}
+              />
             </div>
 
             <div className="modal-actions">

@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../supabase/lib/supabase';
+import { calculateRentalObligation } from '../lib/finance';
+import { Pagination } from '../components/Pagination';
+import { usePaginatedItems } from '../lib/usePaginatedItems';
 import '../css/financial-reports.css';
 
 const monthsList = [
@@ -57,6 +60,9 @@ export default function FinancialReports() {
   });
 
   const [isLoading, setIsLoading] = useState(true);
+  const reportResetKey = JSON.stringify([selectedMonth, selectedYear]);
+  const paginatedMonthlyPayments = usePaginatedItems(monthlyPayments, reportResetKey);
+  const paginatedOverduePayments = usePaginatedItems(overduePayments, reportResetKey);
 
   useEffect(() => {
     fetchYears();
@@ -170,11 +176,13 @@ export default function FinancialReports() {
           penaltyStartDate.setDate(penaltyStartDate.getDate() + graceDays);
 
           if (today > penaltyStartDate) {
-            const alreadyPaid = Number(o.amount_paid) || 0;
             const baseAmount = Number(o.amount);
-            const remainingBeforePenalty = Math.max(0, baseAmount - alreadyPaid);
-            
-            const penaltyAmount = o.penalty || (remainingBeforePenalty * 0.25);
+            const penaltyAmount = Number(o.penalty) || calculateRentalObligation(
+              o.amount,
+              o.amount_paid,
+              o.due_date,
+              o.grace_period_days || 3
+            ).penalty;
             const daysLate = Math.ceil((today.getTime() - penaltyStartDate.getTime()) / (1000 * 3600 * 24));
 
             return {
@@ -457,7 +465,7 @@ export default function FinancialReports() {
                       </td>
                     </tr>
                   ) : (
-                    monthlyPayments.map(p => (
+                    paginatedMonthlyPayments.items.map(p => (
                       <tr key={p.id}>
                         <td>{formatDisplayDate(p.payment_date)}</td>
                         <td><strong>{p.stall_number || '—'}</strong></td>
@@ -477,6 +485,13 @@ export default function FinancialReports() {
                 </tbody>
               </table>
             </div>
+            <Pagination
+              currentPage={paginatedMonthlyPayments.currentPage}
+              pageCount={paginatedMonthlyPayments.pageCount}
+              pageSize={paginatedMonthlyPayments.pageSize}
+              totalItems={monthlyPayments.length}
+              onPageChange={paginatedMonthlyPayments.setPage}
+            />
           </div>
         </div>
       )}
@@ -585,7 +600,7 @@ export default function FinancialReports() {
                       </td>
                     </tr>
                   ) : (
-                    overduePayments.map(o => (
+                    paginatedOverduePayments.items.map(o => (
                       <tr key={o.id}>
                         <td><strong style={{ color: '#dc2626' }}>{o.stall_number || '—'}</strong></td>
                         <td>{o.display_tenant_name || '—'}</td>
@@ -607,6 +622,13 @@ export default function FinancialReports() {
                 </tbody>
               </table>
             </div>
+            <Pagination
+              currentPage={paginatedOverduePayments.currentPage}
+              pageCount={paginatedOverduePayments.pageCount}
+              pageSize={paginatedOverduePayments.pageSize}
+              totalItems={overduePayments.length}
+              onPageChange={paginatedOverduePayments.setPage}
+            />
           </div>
         </div>
       )}

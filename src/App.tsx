@@ -16,6 +16,7 @@ import FinancialReports from './pages/FinancialReports';
 import Contracts from './pages/Contracts';
 import ActivityLogs from './pages/ActivityLogs';
 import Receipt from './pages/Receipt'; 
+import TenantDirectory from './pages/TenantDirectory';
 import Layout from './components/Layout';
 
 class ErrorBoundary extends Component<{children: ReactNode}, {hasError: boolean, error: Error | null}> {
@@ -87,6 +88,11 @@ function App() {
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/stall-monitoring" element={<StallMonitoring />} /> 
             <Route path="/stall-details" element={<StallDetails />} /> 
+            <Route path="/tenants" element={
+              <RoleProtectedRoute allowedRoles={['Administrator', 'Meedo Personnel']}>
+                <TenantDirectory />
+              </RoleProtectedRoute>
+            } />
             <Route path="/financial-reports" element={<FinancialReports />} /> 
             <Route path="/logs" element={<ActivityLogs />} /> 
             

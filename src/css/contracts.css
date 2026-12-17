@@ -238,6 +238,16 @@
     font-size: 12px;
 }
 
+.contract-directory-table td:last-child .action-buttons { justify-content: center; }
+
+.action-buttons .payment-history-view {
+    width: 26px;
+    min-width: 26px;
+    height: 26px;
+    min-height: 26px;
+    font-size: 10px;
+}
+
 .action-buttons .btn-icon.danger { border-color: #f2cccc; color: #dc2626; }
 .action-buttons .btn-icon.danger:hover { background: #fff0f0; border-color: #dc2626; }
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams, useNavigate } from 'react-router-dom';
 import { supabase } from '../supabase/lib/supabase';
 import { recordAuditLog } from '../supabase/lib/audit';
+import { calculateRentalObligation } from '../lib/finance';
 import '../css/reminder.css';
 
 export default function SendNotice() {
@@ -66,7 +67,12 @@ export default function SendNotice() {
   const amountDue = Number(payment?.amount || 0);
   
   // Calculate Penalty and Total Due
-  const penalty = Number(payment?.penalty || (amountDue * 0.25));
+  const penalty = Number(payment?.penalty) || calculateRentalObligation(
+   amountDue,
+   Number(payment?.amount_paid || 0),
+   payment?.due_date || null,
+   Number(payment?.grace_period_days || 3)
+  ).penalty;
   const totalDue = amountDue + penalty;
   
   const dueDate = payment?.due_date || new Date().toISOString().split('T')[0];

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../supabase/lib/supabase';
+import { Pagination } from '../components/Pagination';
+import { usePaginatedItems } from '../lib/usePaginatedItems';
 import '../css/logs.css';
 
 const allowedRoles = ['Administrator', 'Meedo Personnel', 'Treasury'];
@@ -85,6 +87,10 @@ export default function ActivityLogs() {
     const matchesRole = roleFilter === 'all' || log.role === roleFilter;
     return matchesSearch && matchesRole;
   });
+  const paginatedLogs = usePaginatedItems(
+    filteredLogs,
+    JSON.stringify([searchQuery, roleFilter])
+  );
 
   if (isLoading) {
     return (
@@ -153,7 +159,7 @@ export default function ActivityLogs() {
                 </tr>
               </thead>
               <tbody>
-                {filteredLogs.map(log => {
+                {paginatedLogs.items.map(log => {
                   const logDate = new Date(log.created_at);
                   const dateStr = logDate.toLocaleDateString('en-US', {
                     month: 'short', day: 'numeric', year: 'numeric', timeZone: 'Asia/Manila'
@@ -197,6 +203,13 @@ export default function ActivityLogs() {
             </table>
           </div>
         )}
+        <Pagination
+          currentPage={paginatedLogs.currentPage}
+          pageCount={paginatedLogs.pageCount}
+          pageSize={paginatedLogs.pageSize}
+          totalItems={filteredLogs.length}
+          onPageChange={paginatedLogs.setPage}
+        />
       </div>
 
       {deleteModalOpen && selectedLog && (

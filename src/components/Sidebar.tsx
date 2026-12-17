@@ -55,6 +55,14 @@ export default function Sidebar({ userRole, isMobileOpen }: SidebarProps) {
           </button>
         </div>
 
+        <div className="admin">
+          <i className="fa-solid fa-user"></i>
+          <div>
+            <h4>{userRole}</h4>
+            <span>{new Date().toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' })}</span>
+          </div>
+        </div>
+
         <ul>
           <li className={isActive('/dashboard')}>
             <Link to="/dashboard">
@@ -87,6 +95,13 @@ export default function Sidebar({ userRole, isMobileOpen }: SidebarProps) {
                   <span>Register Tenant</span>
                 </Link>
               </li>
+              <li className={isActive('/tenants')}>
+                <Link to="/tenants">
+                  <div className="active-line"></div>
+                  <i className="fa-solid fa-users"></i>
+                  <span>Tenant Directory</span>
+                </Link>
+              </li>
             </>
           )}
 
@@ -116,14 +131,6 @@ export default function Sidebar({ userRole, isMobileOpen }: SidebarProps) {
             </Link>
           </li>
         </ul>
-
-        <div className="admin">
-          <i className="fa-solid fa-user"></i>
-          <div>
-            <h4>{userRole}</h4>
-            <span>{new Date().toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' })}</span>
-          </div>
-        </div>
 
         <button className="logout-btn" onClick={() => setShowLogoutModal(true)}>
           <i className="fa-solid fa-arrow-right-from-bracket"></i>

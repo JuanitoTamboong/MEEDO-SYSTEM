@@ -1,14 +1,23 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '../supabase/lib/supabase';
+import { getStallPaymentStatus } from '../lib/stall-payment-status';
 import logo from '../assets/images/meedo-logo.png'; 
 import '../css/dashboard.css';
 
 export default function Dashboard() {
   const [overview, setOverview] = useState({
-    stalls: 0, occupied: 0, vacant: 0, tenants: 0, paid: 0, overdue: 0
+    stalls: 0, occupied: 0, vacant: 0, maintenance: 0, tenants: 0,
+    activeContracts: 0, processingContracts: 0, paid: 0, unpaid: 0,
+    overdue: 0, collections: 0
   });
-  const [recentStalls, setRecentStalls] = useState<any[]>([]);
+  const [stallCategorySummaries, setStallCategorySummaries] = useState<Array<{
+    category: string;
+    total: number;
+    available: number;
+    occupied: number;
+    maintenance: number;
+  }>>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   const [userName, setUserName] = useState('Admin');
@@ -33,79 +42,87 @@ export default function Dashboard() {
       try {
         const [
           { data: stallsData },
-          { data: tenantsData },
+          { data: sectionsData },
           { count: tenantCount },
+          { data: activeTenantsData },
+          { data: contractsData },
           { data: paymentsData },
-          { data: recent }
+          { data: transactionsData }
         ] = await Promise.all([
-          supabase.from('stalls').select('*'),
-          supabase.from('tenants').select('*').eq('status', 'active'),
-          supabase.from('tenants').select('*', { count: 'exact', head: true }).eq('status', 'active'),
-          supabase.from('payments').select('*').order('due_date', { ascending: true }),
-          supabase.from('stalls').select('stall_number, status, tenant_name, sections(section_name)').order('created_at', { ascending: false }).limit(5)
+          supabase.from('stalls').select('id, section_id, stall_number, status, tenant_name').order('stall_number'),
+          supabase.from('sections').select('id, section_name'),
+          supabase.from('tenants').select('id', { count: 'exact', head: true }),
+          supabase.from('tenants').select('id, stall_id, registration_date').eq('status', 'active'),
+          supabase.from('contracts').select('status'),
+          supabase.from('payments').select('id, status, due_date, stall_id, month_covered, grace_period_days').order('due_date', { ascending: true }),
+          supabase.from('payment_transactions').select('total_amount').eq('confirmation_status', 'Confirmed')
         ]);
 
-        if (stallsData) {
-          const occupied = stallsData.filter(s => s.status === 'Occupied').length;
-          
-          let paidCount = 0;
-          let overdueCount = 0;
-          const today = new Date();
-          today.setHours(0, 0, 0, 0);
+        const stalls = stallsData || [];
+        const sectionNames = new Map(
+          (sectionsData || []).map(section => [section.id, section.section_name])
+        );
+        const payments = paymentsData || [];
+        const contracts = contractsData || [];
+        const occupied = stalls.filter(stall => stall.status === 'Occupied').length;
+        const maintenance = stalls.filter(stall => stall.status === 'Under Maintenance').length;
+        const vacant = stalls.filter(stall => stall.status === 'Vacant').length;
+        const categorySummaries = new Map<string, {
+          category: string;
+          total: number;
+          available: number;
+          occupied: number;
+          maintenance: number;
+        }>();
+        stalls.forEach(stall => {
+          const category = sectionNames.get(stall.section_id) || 'Unassigned';
+          const summary = categorySummaries.get(category) || {
+            category,
+            total: 0,
+            available: 0,
+            occupied: 0,
+            maintenance: 0
+          };
+          summary.total += 1;
+          if (stall.status === 'Vacant') summary.available += 1;
+          if (stall.status === 'Occupied') summary.occupied += 1;
+          if (stall.status === 'Under Maintenance') summary.maintenance += 1;
+          categorySummaries.set(category, summary);
+        });
+        setStallCategorySummaries(
+          [...categorySummaries.values()].sort((a, b) => a.category.localeCompare(b.category))
+        );
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const accountStatuses = stalls.map(stall => {
+          const activeTenant = (activeTenantsData || []).find(
+            tenant => tenant.stall_id === stall.id
+          );
+          const stallPayments = payments.filter(payment => payment.stall_id === stall.id);
+          return getStallPaymentStatus(stall.status, activeTenant, stallPayments, today);
+        });
+        const overdue = accountStatuses.filter(status => status === 'Overdue').length;
+        const unpaid = accountStatuses.filter(status => status === 'Pending').length;
+        const paid = accountStatuses.filter(status => status === 'Paid').length;
+        const collections = (transactionsData || []).reduce(
+          (sum, transaction) => sum + Number(transaction.total_amount || 0),
+          0
+        );
 
-          stallsData.forEach((stall) => {
-            const activeTenant = tenantsData?.find(t => t.stall_id === stall.id);
-            const stallPayments = (paymentsData || []).filter(p => p.stall_id === stall.id);
-            
-            if (stall.status === 'Occupied' && activeTenant) {
-              const currentDueBill = stallPayments.find(p => {
-                if (p.status === 'Paid') return false;
-                const dueDate = new Date(p.due_date);
-                dueDate.setHours(0, 0, 0, 0);
-                return dueDate <= today;
-              });
+        setOverview({
+          stalls: stalls.length,
+          occupied,
+          vacant,
+          maintenance,
+          tenants: tenantCount || 0,
+          activeContracts: contracts.filter(contract => contract.status === 'Active').length,
+          processingContracts: contracts.filter(contract => contract.status === 'Processing' || contract.status === 'Pending').length,
+          paid,
+          unpaid,
+          overdue,
+          collections
+        });
 
-              const nextBill = stallPayments.find(p => {
-                if (p.status === 'Paid') return false;
-                const dueDate = new Date(p.due_date);
-                dueDate.setHours(0, 0, 0, 0);
-                return dueDate > today;
-              });
-
-              const activeBill = currentDueBill || nextBill;
-
-              if (!activeBill) {
-                paidCount++;
-              } else {
-                const fixedDay = activeTenant?.registration_date ? new Date(activeTenant.registration_date).getDate() : 5;
-                const startObj = new Date(activeBill.month_covered);
-                startObj.setDate(fixedDay);
-                const endObj = new Date(startObj);
-                endObj.setMonth(endObj.getMonth() + 1);
-
-                const graceDays = activeBill.grace_period_days || 3;
-                const penaltyStartDate = new Date(endObj);
-                penaltyStartDate.setDate(penaltyStartDate.getDate() + graceDays);
-                penaltyStartDate.setHours(0, 0, 0, 0);
-
-                if (today > penaltyStartDate) {
-                  overdueCount++;
-                }
-              }
-            }
-          });
-
-          setOverview({
-            stalls: stallsData.length,
-            occupied,
-            vacant: stallsData.length - occupied,
-            tenants: tenantCount || 0,
-            paid: paidCount,
-            overdue: overdueCount,
-          });
-        }
-
-        if (recent) setRecentStalls(recent);
       } catch (error) {
         console.error("Error loading dashboard data:", error);
       } finally {
@@ -113,6 +130,19 @@ export default function Dashboard() {
       }
     }
     loadData();
+
+    const dashboardChannel = supabase
+      .channel('meedo-dashboard-realtime')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'stalls' }, loadData)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tenants' }, loadData)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'contracts' }, loadData)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'payments' }, loadData)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'payment_transactions' }, loadData)
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(dashboardChannel);
+    };
   }, []);
 
   if (isLoading) {
@@ -146,42 +176,74 @@ export default function Dashboard() {
           <img src={logo} alt="MEEDO Logo" />
         </div>
 
-        <div className="metrics">
-          <Link className="metric-card metric-primary" to="/stall-monitoring">
-            <div className="metric-icon" style={{ background: '#eff6ff', color: '#3b82f6' }}><i className="fa-solid fa-shop"></i></div>
-            <span>
-              <small>Total Stalls</small>
-              <strong>{overview.stalls}</strong>
-              <em>{overview.occupied} occupied · {overview.vacant} vacant</em>
-            </span>
-          </Link>
-          
-          <Link className="metric-card metric-success" to="/register-tenant">
-            <div className="metric-icon" style={{ background: '#ecfdf5', color: '#10b981' }}><i className="fa-solid fa-users"></i></div>
-            <span>
-              <small>Active Tenants</small>
-              <strong>{overview.tenants}</strong>
-              <em>Registered businesses</em>
-            </span>
-          </Link>
+        <div className="dashboard-metric-groups">
+          <section className="dashboard-metric-group" aria-labelledby="stall-overview-title">
+            <h2 id="stall-overview-title" className="dashboard-group-title">Stall Overview</h2>
+            <div className="metrics">
+              <Link className="metric-card metric-primary" to="/stall-monitoring">
+                <div className="metric-icon"><i className="fa-solid fa-shop"></i></div>
+                <span><small>Total Stalls</small><strong>{overview.stalls}</strong><em>Across all market categories</em></span>
+              </Link>
+              <Link className="metric-card metric-primary" to="/stall-monitoring?status=Vacant">
+                <div className="metric-icon"><i className="fa-solid fa-door-open"></i></div>
+                <span><small>Available Stalls</small><strong>{overview.vacant}</strong><em>Ready for assignment</em></span>
+              </Link>
+              <Link className="metric-card metric-primary" to="/stall-monitoring?status=Occupied">
+                <div className="metric-icon"><i className="fa-solid fa-store"></i></div>
+                <span><small>Occupied Stalls</small><strong>{overview.occupied}</strong><em>Currently assigned</em></span>
+              </Link>
+            </div>
+          </section>
 
-          <Link className="metric-card metric-primary" to="/stall-monitoring">
-            <div className="metric-icon" style={{ background: '#eff6ff', color: '#3b82f6' }}><i className="fa-solid fa-receipt"></i></div>
-            <span>
-              <small>Paid Accounts</small>
-              <strong>{overview.paid}</strong>
-              <em>Current month</em>
-            </span>
-          </Link>
+          <section className="dashboard-metric-group" aria-labelledby="tenant-contract-title">
+            <h2 id="tenant-contract-title" className="dashboard-group-title">Tenants &amp; Contracts</h2>
+            <div className="metrics">
+              <article className="metric-card metric-success">
+                <div className="metric-icon"><i className="fa-solid fa-users"></i></div>
+                <span><small>Total Tenants</small><strong>{overview.tenants}</strong><em>All registered tenants</em></span>
+              </article>
+              <Link className="metric-card metric-primary" to="/contracts?status=Active">
+                <div className="metric-icon"><i className="fa-solid fa-file-contract"></i></div>
+                <span><small>Active Contracts</small><strong>{overview.activeContracts}</strong><em>Approved agreements</em></span>
+              </Link>
+              <Link className="metric-card metric-primary" to="/contracts?status=Processing">
+                <div className="metric-icon"><i className="fa-solid fa-spinner"></i></div>
+                <span><small>Contracts Under Processing</small><strong>{overview.processingContracts}</strong><em>Awaiting completion</em></span>
+              </Link>
+            </div>
+          </section>
 
-          <Link className="metric-card metric-danger" to="/stall-monitoring">
-            <div className="metric-icon" style={{ background: '#fef2f2', color: '#ef4444' }}><i className="fa-solid fa-triangle-exclamation"></i></div>
-            <span>
-              <small>Overdue Accounts</small>
-              <strong>{overview.overdue}</strong>
-              <em>Require attention</em>
-            </span>
-          </Link>
+          <section className="dashboard-metric-group" aria-labelledby="rental-status-title">
+            <h2 id="rental-status-title" className="dashboard-group-title">Rental Account Status</h2>
+            <div className="metrics">
+              <Link className="metric-card metric-success" to="/stall-monitoring?payment=Paid">
+                <div className="metric-icon"><i className="fa-solid fa-receipt"></i></div>
+                <span><small>Paid Accounts</small><strong>{overview.paid}</strong><em>Current rental obligations</em></span>
+              </Link>
+              <Link className="metric-card metric-primary" to="/stall-monitoring?payment=Unpaid">
+                <div className="metric-icon"><i className="fa-solid fa-circle-dollar-to-slot"></i></div>
+                <span><small>Unpaid Accounts</small><strong>{overview.unpaid}</strong><em>Not yet overdue</em></span>
+              </Link>
+              <Link className="metric-card metric-danger" to="/stall-monitoring?payment=Overdue">
+                <div className="metric-icon"><i className="fa-solid fa-triangle-exclamation"></i></div>
+                <span><small>Overdue Accounts</small><strong>{overview.overdue}</strong><em>Require attention</em></span>
+              </Link>
+            </div>
+          </section>
+
+          <section className="dashboard-metric-group" aria-labelledby="collection-title">
+            <h2 id="collection-title" className="dashboard-group-title">Collections</h2>
+            <div className="metrics">
+              <Link className="metric-card metric-success" to="/financial-reports">
+                <div className="metric-icon"><i className="fa-solid fa-peso-sign"></i></div>
+                <span>
+                  <small>Total Rental Collections</small>
+                  <strong>₱{overview.collections.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                  <em>Treasury-confirmed transactions</em>
+                </span>
+              </Link>
+            </div>
+          </section>
         </div>
 
         <div className="overview-columns">
@@ -189,27 +251,34 @@ export default function Dashboard() {
           <section className="overview-panel activity-panel">
             <div className="panel-heading">
               <div>
-                <span className="eyebrow">Latest Records</span>
-                <h2>Stall Activity</h2>
+                <span className="eyebrow">Stall Information</span>
+                <h2>Categories &amp; Availability</h2>
               </div>
               <Link to="/stall-monitoring">View all <i className="fa-solid fa-arrow-right"></i></Link>
             </div>
             
-            {recentStalls.length > 0 ? (
-              <div className="activity-list">
-                {recentStalls.map((stall, index) => (
-                  <Link key={index} className="activity-row" to={`/stall-details?stall=${stall.stall_number}`}>
-                    <div className="activity-mark" style={{ background: '#e0f2fe', color: '#0284c7' }}><i className="fa-solid fa-store"></i></div>
-                    <span className="activity-copy">
-                      <strong>{stall.stall_number}</strong>
-                      <small>{stall.sections?.section_name || 'Unassigned'} {stall.tenant_name && `· ${stall.tenant_name}`}</small>
-                    </span>
-                    <span className={`status-pill status-${stall.status.toLowerCase()}`}>{stall.status}</span>
+            {stallCategorySummaries.length > 0 ? (
+              <div className="stall-category-list">
+                <div className="stall-category-header" aria-hidden="true">
+                  <span>Category</span><span>Total</span><span>Available</span><span>Occupied</span><span>Maintenance</span>
+                </div>
+                {stallCategorySummaries.map(summary => (
+                  <Link
+                    key={summary.category}
+                    className="stall-category-row"
+                    to={`/stall-monitoring?section=${encodeURIComponent(summary.category)}`}
+                    aria-label={`${summary.category}: ${summary.total} stalls, ${summary.available} available, ${summary.occupied} occupied, ${summary.maintenance} under maintenance`}
+                  >
+                    <strong>{summary.category}</strong>
+                    <span>{summary.total}</span>
+                    <span>{summary.available}</span>
+                    <span>{summary.occupied}</span>
+                    <span>{summary.maintenance}</span>
                   </Link>
                 ))}
               </div>
             ) : (
-              <p className="no-data">No stall records available.</p>
+              <p className="no-data">No stall categories available.</p>
             )}
           </section>
 
@@ -239,23 +308,6 @@ export default function Dashboard() {
               <i className="fa-solid fa-chevron-right" style={{ color: '#cbd5e1' }}></i>
             </Link>
 
-            <Link className="quick-link" to="/contracts">
-              <div className="quick-link-icon" style={{ background: '#eff6ff', color: '#3b82f6' }}><i className="fa-solid fa-file-signature"></i></div>
-              <span>
-                <strong>Review Contracts</strong>
-                <small>Manage agreements and extensions</small>
-              </span>
-              <i className="fa-solid fa-chevron-right" style={{ color: '#cbd5e1' }}></i>
-            </Link>
-
-            <Link className="quick-link" to="/financial-reports">
-              <div className="quick-link-icon" style={{ background: '#eff6ff', color: '#3b82f6' }}><i className="fa-solid fa-chart-column"></i></div>
-              <span>
-                <strong>Financial Reports</strong>
-                <small>Check collections and overdue rent</small>
-              </span>
-              <i className="fa-solid fa-chevron-right" style={{ color: '#cbd5e1' }}></i>
-            </Link>
           </section>
 
         </div>

@@ -110,6 +110,19 @@
     margin-bottom: 24px;
 }
 
+.stall-monitoring-page .metric-group-heading {
+    margin: 0 0 12px;
+    color: #475569;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}
+
+.stall-monitoring-page .payment-metric-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .stall-monitoring-page .metric-box {
     background: white;
     border: 1px solid #e2e8f0;
@@ -184,6 +197,12 @@
     margin: 0;
 }
 
+.stall-monitoring-page .stall-directory-title p {
+    margin: 5px 0 0;
+    color: #64748b;
+    font-size: 12px;
+}
+
 .stall-monitoring-page .filters { display: flex; gap: 10px; }
 
 .stall-monitoring-page .filters select {
@@ -204,6 +223,24 @@
     box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
 }
 
+.stall-monitoring-page .filter-reset {
+    min-height: 40px;
+    padding: 8px 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    background: #fff;
+    color: #475569;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.stall-monitoring-page .filter-reset:hover {
+    background: #f8fafc;
+    border-color: #94a3b8;
+}
+
 /* Tables */
 .stall-monitoring-page .table-responsive {
     overflow-x: auto;
@@ -220,13 +257,15 @@
     table-layout: fixed;
 }
 
-.stall-monitoring-page #stallsTable th:nth-child(1) { width: 10%; }
-.stall-monitoring-page #stallsTable th:nth-child(2) { width: 18%; }
-.stall-monitoring-page #stallsTable th:nth-child(3) { width: 12%; }
-.stall-monitoring-page #stallsTable th:nth-child(4) { width: 15%; }
-.stall-monitoring-page #stallsTable th:nth-child(5) { width: 15%; }
-.stall-monitoring-page #stallsTable th:nth-child(6) { width: 15%; }
-.stall-monitoring-page #stallsTable th:nth-child(7) { width: 15%; }
+.stall-monitoring-page #stallsTable th:nth-child(1) { width: 9%; }
+.stall-monitoring-page #stallsTable th:nth-child(2) { width: 14%; }
+.stall-monitoring-page #stallsTable th:nth-child(3) { width: 10%; }
+.stall-monitoring-page #stallsTable th:nth-child(4) { width: 9%; }
+.stall-monitoring-page #stallsTable th:nth-child(5) { width: 12%; }
+.stall-monitoring-page #stallsTable th:nth-child(6) { width: 12%; }
+.stall-monitoring-page #stallsTable th:nth-child(7) { width: 11%; }
+.stall-monitoring-page #stallsTable th:nth-child(8) { width: 12%; }
+.stall-monitoring-page #stallsTable th:nth-child(9) { width: 11%; }
 
 .stall-monitoring-page .overdue-table th:nth-child(1) { width: 10%; }
 .stall-monitoring-page .overdue-table th:nth-child(2) { width: 15%; }
@@ -282,7 +321,7 @@
     transform: translate(-50%, -50%);
     display: flex;
     align-items: center;
-    justify-content: flex-start;
+    justify-content: center;
     gap: 8px;
     width: 76px; /* Fixed width: 34px + 8px + 34px */
 }
@@ -306,8 +345,7 @@
 }
 
 .stall-monitoring-page .btn-action.is-hidden {
-    visibility: hidden;
-    pointer-events: none;
+    display: none;
 }
 
 .stall-monitoring-page .btn-action:hover {
@@ -347,6 +385,8 @@
 }
 
 .stall-monitoring-page .status-available { background: #f1f5f9; color: #475569; }
+.stall-monitoring-page .status-occupied { background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; }
+.stall-monitoring-page .status-maintenance { background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; }
 .stall-monitoring-page .status-paid { background: #ecfdf5; color: #059669; border: 1px solid #a7f3d0; }
 .stall-monitoring-page .status-pending { background: #fffbeb; color: #d97706; border: 1px solid #fde68a; }
 .stall-monitoring-page .status-overdue { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
@@ -476,6 +516,7 @@
 /* Responsive layout */
 @media (max-width: 1024px) {
     .stall-monitoring-page .metric-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .stall-monitoring-page .payment-metric-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 @media (max-width: 768px) {
@@ -487,6 +528,7 @@
     .stall-monitoring-page .data-header { flex-direction: column; align-items: flex-start; gap: 12px; }
     .stall-monitoring-page .filters { display: flex; flex-direction: column; gap: 8px; width: 100%; }
     .stall-monitoring-page .filters select { margin-left: 0; width: 100%; }
+    .stall-monitoring-page .filter-reset { width: 100%; }
     .stall-monitoring-page .table-responsive table { min-width: 850px; }
     .stall-monitoring-page .overdue-table { min-width: 1100px; }
 }

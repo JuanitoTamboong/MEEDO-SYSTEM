@@ -2,7 +2,52 @@ import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams, useNavigate } from 'react-router-dom';
 import { supabase } from '../supabase/lib/supabase';
 import { recordAuditLog } from '../supabase/lib/audit';
+import { calculateRentalObligation } from '../lib/finance';
+import { Pagination } from '../components/Pagination';
+import { usePaginatedItems } from '../lib/usePaginatedItems';
 import '../css/stall-details.css';
+
+function formatCoveragePeriod(
+  startMonthCovered: string,
+  registrationDate: string,
+  endMonthCovered = startMonthCovered,
+  includeStartYear = false
+) {
+  const [startYear, startMonth, startCoveredDay] = startMonthCovered
+    .replace('-partial', '')
+    .slice(0, 10)
+    .split('-')
+    .map(Number);
+  const [endYear, endMonth, endCoveredDay] = endMonthCovered
+    .replace('-partial', '')
+    .slice(0, 10)
+    .split('-')
+    .map(Number);
+  const registrationDay = Number(registrationDate.slice(8, 10));
+  const startAnchor = registrationDay || startCoveredDay;
+  const endAnchor = registrationDay || endCoveredDay;
+
+  if (
+    !startYear || startMonth < 1 || startMonth > 12 || startAnchor < 1 ||
+    !endYear || endMonth < 1 || endMonth > 12 || endAnchor < 1
+  ) {
+    return '—';
+  }
+
+  const startDay = Math.min(startAnchor, new Date(startYear, startMonth, 0).getDate());
+  const nextMonth = new Date(endYear, endMonth, 1);
+  const endDay = Math.min(
+    endAnchor,
+    new Date(nextMonth.getFullYear(), nextMonth.getMonth() + 1, 0).getDate()
+  );
+  const startDate = new Date(startYear, startMonth - 1, startDay);
+  const endDate = new Date(nextMonth.getFullYear(), nextMonth.getMonth(), endDay);
+  const startOptions: Intl.DateTimeFormatOptions = includeStartYear
+    ? { month: 'short', day: 'numeric', year: 'numeric' }
+    : { month: 'short', day: 'numeric' };
+
+  return `${startDate.toLocaleDateString('en-US', startOptions)} - ${endDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
+}
 
 export default function StallDetails() {
   const [searchParams] = useSearchParams();
@@ -19,8 +64,6 @@ export default function StallDetails() {
   const [totalOutstanding, setTotalOutstanding] = useState(0);
   const [unpaidBills, setUnpaidBills] = useState<any[]>([]);
 
-  const [expandedReceipts, setExpandedReceipts] = useState<Set<string>>(new Set());
-
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -28,6 +71,9 @@ export default function StallDetails() {
   const [deletePaymentModalOpen, setDeletePaymentModalOpen] = useState(false);
   const [payBalanceModalOpen, setPayBalanceModalOpen] = useState(false);
   const [editReceiptModalOpen, setEditReceiptModalOpen] = useState(false);
+  const [reverseModalOpen, setReverseModalOpen] = useState(false);
+  const [reverseTransactionId, setReverseTransactionId] = useState<number | null>(null);
+  const [reverseReason, setReverseReason] = useState('');
 
   const [selectedPaymentToDelete, setSelectedPaymentToDelete] = useState<any>(null);
   const [editingPayment, setEditingPayment] = useState<any>(null);
@@ -119,10 +165,14 @@ export default function StallDetails() {
 
           const alreadyPaid = Number(bill.amount_paid) || 0;
           const baseAmount = Number(bill.amount);
-          const remainingBeforePenalty = Math.max(0, baseAmount - alreadyPaid);
 
           if (today > penaltyStartDate && bill.status === 'Pending' && penaltyAmount === 0) {
-            penaltyAmount = remainingBeforePenalty * 0.25;
+            penaltyAmount = calculateRentalObligation(
+              bill.amount,
+              bill.amount_paid,
+              bill.due_date,
+              bill.grace_period_days || 3
+            ).penalty;
             newStatus = 'Overdue';
           }
 
@@ -164,7 +214,7 @@ export default function StallDetails() {
             status: 'Paid',
             amount: stallData.monthly_rent,
             amount_paid: latestPaid.amount_paid ?? latestPaid.amount,
-            month_covered: null,
+            month_covered: latestPaid.month_covered,
             due_date: nextDue.toISOString().split('T')[0]
           });
         } else {
@@ -199,7 +249,8 @@ export default function StallDetails() {
           months: [],
           total: 0,
           penaltyTotal: 0,
-          status: p.status
+          status: p.status,
+          payment_transaction_id: p.payment_transaction_id
         };
       }
       groups[key].ids.push(p.id);
@@ -209,15 +260,8 @@ export default function StallDetails() {
     }
     return Object.values(groups);
   })();
-
-  const toggleReceiptExpand = (key: string) => {
-    setExpandedReceipts(prev => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  };
+  const paginatedUnpaidBills = usePaginatedItems(unpaidBills, String(stallNumber ?? 'none'));
+  const paginatedReceipts = usePaginatedItems(groupedReceipts, String(stallNumber ?? 'none'));
 
   const handleVacate = async () => {
     if (!stall || !tenant) return;
@@ -232,12 +276,11 @@ export default function StallDetails() {
     setIsDeleting(true);
 
     try {
-      await supabase.from('payments').delete().eq('stall_id', stall.id);
-      await supabase.from('contracts').delete().eq('tenant_id', tenant.id);
-      await supabase.from('tenants').delete().eq('id', tenant.id);
+      await supabase.from('contracts').update({ status: 'Terminated' }).eq('tenant_id', tenant.id).eq('stall_id', stall.id);
+      await supabase.from('tenants').update({ status: 'inactive', stall_id: null }).eq('id', tenant.id);
       await supabase.from('stalls').update({ status: 'Vacant', tenant_name: null }).eq('id', stall.id);
 
-      await recordAuditLog('Vacate & Delete', `Deleted tenant '${tenant.full_name}' and all their records from stall '${stall.stall_number}'.`, 'Stall', stall.id);
+      await recordAuditLog('Vacate Stall', `Vacated stall '${stall.stall_number}' and deactivated tenant '${tenant.full_name}' while preserving financial history.`, 'Stall', stall.id);
 
       setVacateModalOpen(false);
       setIsVacateSuccess(true);
@@ -251,8 +294,51 @@ export default function StallDetails() {
     }
   };
 
+  const handleReversePayment = async () => {
+    if (!reverseTransactionId) return;
+    if (!reverseReason.trim()) {
+      alert('A reversal reason is required.');
+      return;
+    }
+    if (userRole !== 'Administrator' && userRole !== 'Treasury') {
+      alert('Only Administrators or Treasury personnel may reverse payments.');
+      return;
+    }
+    setIsActionLoading(true);
+    try {
+      const { error } = await supabase.rpc('reverse_confirmed_payment', {
+        p_transaction_id: reverseTransactionId,
+        p_reason: reverseReason.trim()
+      });
+      if (error) throw error;
+      await recordAuditLog(
+        'Reverse Confirmed Payment',
+        `Reversed payment transaction #${reverseTransactionId}. Reason: ${reverseReason.trim()}`,
+        'Payment',
+        reverseTransactionId
+      );
+      setReverseModalOpen(false);
+      setReverseReason('');
+      setReverseTransactionId(null);
+      setSuccessMessage('The confirmed payment transaction was reversed and preserved in audit history.');
+      setIsVacateSuccess(false);
+      setShowSuccessPopup(true);
+      fetchData();
+    } catch (error: any) {
+      alert(error.message || 'Failed to reverse payment.');
+    } finally {
+      setIsActionLoading(false);
+    }
+  };
+
   const handleDeletePayment = async () => {
     if (!selectedPaymentToDelete) return;
+    if (selectedPaymentToDelete.status === 'Paid') {
+      alert('Completed and Treasury-confirmed payments cannot be deleted.');
+      setDeletePaymentModalOpen(false);
+      setSelectedPaymentToDelete(null);
+      return;
+    }
     setIsDeleting(true);
 
     try {
@@ -284,6 +370,13 @@ export default function StallDetails() {
   const handleEditReceipt = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingPayment) return;
+    if (editingPayment.status === 'Paid') {
+      setPermissionMessage('Completed payment records are read-only. Use an authorized reversal or correction process.');
+      setShowPermissionPopup(true);
+      setEditReceiptModalOpen(false);
+      setEditingPayment(null);
+      return;
+    }
 
     const trimmedOr = editOrNumber.trim();
     if (!trimmedOr || !/^\d+$/.test(trimmedOr)) {
@@ -391,21 +484,11 @@ export default function StallDetails() {
         return;
       }
 
-      const todayStr = new Date().toISOString().split('T')[0];
-
-      for (const bill of billsToPay) {
-        const rent = Number(bill.amount);
-        const pen = Number(bill.penalty) || 0;
-        const total = rent + pen;
-
-        await supabase.from('payments').update({
-          status: 'Paid',
-          payment_date: todayStr,
-          penalty: pen,
-          amount_paid: total,
-          receipt_number: trimmedOr
-        }).eq('id', bill.id);
-      }
+      const { error: confirmError } = await supabase.rpc('confirm_rent_payment', {
+        p_payment_ids: billsToPay.map((bill: any) => bill.id),
+        p_receipt_number: trimmedOr
+      });
+      if (confirmError) throw confirmError;
 
       await recordAuditLog(
         'Pay Balance',
@@ -494,6 +577,12 @@ export default function StallDetails() {
 
   const paymentStatus = currentPayment?.status || 'Unpaid';
   const statusClass = paymentStatus.toLowerCase() === 'overdue' ? 'overdue' : (paymentStatus.toLowerCase() === 'paid' ? 'paid' : 'unpaid');
+  const today = new Date();
+  const currentMonthKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+  const isCurrentMonthPaid = paymentHistory.some((payment: any) =>
+    payment.status === 'Paid'
+    && String(payment.month_covered || '').replace('-partial', '').slice(0, 7) === currentMonthKey
+  );
 
   const fixedDay = tenant?.registration_date ? new Date(tenant.registration_date).getDate() : (currentPayment?.due_date ? new Date(currentPayment.due_date).getDate() : 1);
   const suffix = ['th', 'st', 'nd', 'rd'][(fixedDay % 10 > 3 ? 0 : (fixedDay % 100 - fixedDay % 10 != 10 ? fixedDay % 10 : 0))] || 'th';
@@ -527,6 +616,7 @@ export default function StallDetails() {
           </div>
           <div className="panel-body" style={{ padding: '24px' }}>
             <div className="info-row"><span className="info-label">Section</span><span className="info-value"><i className={`fa-solid ${stall.sections?.icon_class || 'fa-store'}`}></i> {stall.sections?.section_name || 'Unassigned'}</span></div>
+            <div className="info-row"><span className="info-label">Stall Area</span><span className="info-value">{Number(stall.area_sqm || 0) > 0 ? `${Number(stall.area_sqm).toLocaleString()} sqm` : '—'}</span></div>
             <div className="info-row"><span className="info-label">Monthly Rent</span><span className="info-value" style={{ fontWeight: 600, color: '#0f172a' }}>₱{Number(stall.monthly_rent).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span></div>
             <div className="info-row"><span className="info-label">Current Tenant</span><span className="info-value">{tenant ? tenant.full_name : <span style={{ color: '#94a3b8', fontStyle: 'italic' }}>None assigned</span>}</span></div>
             <div className="info-row"><span className="info-label">Business Name</span><span className="info-value">{tenant?.business_name || '—'}</span></div>
@@ -654,17 +744,13 @@ export default function StallDetails() {
                 </tr>
               </thead>
               <tbody>
-                {unpaidBills.map(bill => {
+                {paginatedUnpaidBills.items.map(bill => {
                   let coverageDisplay = '—';
                   if (bill.month_covered && tenant?.registration_date) {
-                    const regDate = new Date(tenant.registration_date);
-                    const fixedDay = regDate.getDate();
-                    const startObj = new Date(bill.month_covered);
-                    startObj.setDate(fixedDay);
-                    const endObj = new Date(startObj);
-                    endObj.setMonth(endObj.getMonth() + 1);
-                    if (endObj.getDate() !== fixedDay) endObj.setDate(0);
-                    coverageDisplay = `${startObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} - ${endObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
+                    coverageDisplay = formatCoveragePeriod(
+                      String(bill.month_covered),
+                      tenant.registration_date
+                    );
                   }
 
                   return (
@@ -699,6 +785,13 @@ export default function StallDetails() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            currentPage={paginatedUnpaidBills.currentPage}
+            pageCount={paginatedUnpaidBills.pageCount}
+            pageSize={paginatedUnpaidBills.pageSize}
+            totalItems={unpaidBills.length}
+            onPageChange={paginatedUnpaidBills.setPage}
+          />
         </div>
       )}
 
@@ -718,32 +811,30 @@ export default function StallDetails() {
                 </tr>
               </thead>
               <tbody>
-                {groupedReceipts.map((group: any) => {
+                {paginatedReceipts.items.map((group: any) => {
                   const key = group.receipt_number || `solo-${group.ids[0]}`;
-                  const isExpanded = expandedReceipts.has(key);
+                  const groupPayments = group.ids
+                    .map((id: number) => paymentHistory.find((payment: any) => payment.id === id))
+                    .filter((payment: any) => payment)
+                    .sort((a: any, b: any) =>
+                      String(a.month_covered || '').replace('-partial', '')
+                        .localeCompare(String(b.month_covered || '').replace('-partial', ''))
+                    );
                   
                   let groupCoverageDisplay = '—';
-                  if (group.months && group.months.length > 0 && tenant?.registration_date) {
-                    const regDate = new Date(tenant.registration_date);
-                    const fixedDay = regDate.getDate();
-                    const startObj = new Date(group.months[0]);
-                    startObj.setDate(fixedDay);
-                    const lastMonth = new Date(group.months[group.months.length - 1]);
-                    const endObj = new Date(lastMonth);
-                    endObj.setDate(fixedDay);
-                    endObj.setMonth(endObj.getMonth() + 1);
-                    if (endObj.getDate() !== fixedDay) endObj.setDate(0);
-                    
-                    if (group.months.length > 1) {
-                      groupCoverageDisplay = `${startObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} - ${endObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
-                    } else {
-                      groupCoverageDisplay = `${startObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} - ${endObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
-                    }
+                  if (groupPayments.length > 0 && tenant?.registration_date) {
+                    const coveredMonths = groupPayments.map((payment: any) => String(payment.month_covered));
+                    groupCoverageDisplay = formatCoveragePeriod(
+                      coveredMonths[0],
+                      tenant.registration_date,
+                      coveredMonths[coveredMonths.length - 1],
+                      coveredMonths.length > 1
+                    );
                   }
 
                   return (
                     <React.Fragment key={key}>
-                      <tr style={{ cursor: group.ids.length > 1 ? 'pointer' : 'default' }} onClick={() => group.ids.length > 1 && toggleReceiptExpand(key)}>
+                      <tr>
                         <td>{group.payment_date ? new Date(group.payment_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}</td>
                         <td>
                           <strong>₱{Number(group.total).toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
@@ -754,54 +845,38 @@ export default function StallDetails() {
                           )}
                         </td>
                         <td>{group.receipt_number || '—'}</td>
-                        <td>
-                          {group.ids.length > 1 ? (
-                            <>
-                              <i className={`fa-solid ${isExpanded ? 'fa-chevron-down' : 'fa-chevron-right'}`} style={{ marginRight: '6px', fontSize: '11px' }}></i>
-                              {groupCoverageDisplay}
-                            </>
-                          ) : (
-                            groupCoverageDisplay
-                          )}
-                        </td>
+                        <td>{groupCoverageDisplay}</td>
                         <td><span className={`status-badge ${group.status?.toLowerCase() || 'paid'}`}>{group.status || 'Paid'}</span></td>
                         <td>
                           <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
-                            <button className="btn-action" title="Edit Receipt Number" onClick={(e) => { e.stopPropagation(); setEditingPayment(group); setEditOrNumber(group.receipt_number || ''); setEditReceiptModalOpen(true); }} style={{ color: '#f59e0b' }}>
-                              <i className="fa-solid fa-pen"></i>
-                            </button>
-                            <button className="btn-action" title="Print Receipt" onClick={(e) => { e.stopPropagation(); navigate(group.ids.length > 1 ? `/receipt?ids=${group.ids.join(',')}` : `/receipt?id=${group.ids[0]}`); }} style={{ color: '#3b82f6' }}>
+                            <button className="btn-action" title="Print Receipt" onClick={() => navigate(group.ids.length > 1 ? `/receipt?ids=${group.ids.join(',')}` : `/receipt?id=${group.ids[0]}`)} style={{ color: '#3b82f6' }}>
                               <i className="fa-solid fa-print"></i>
                             </button>
-                            <button className="btn-action danger" title={group.ids.length > 1 ? "Delete full receipt" : "Delete Payment"} onClick={(e) => { e.stopPropagation(); const p = paymentHistory.find((x: any) => x.id === group.ids[0]); setSelectedPaymentToDelete(p); setDeletePaymentModalOpen(true); }}>
-                              <i className="fa-solid fa-trash"></i>
-                            </button>
+                            {group.status === 'Paid' && group.payment_transaction_id && (userRole === 'Administrator' || userRole === 'Treasury') && (
+                              <button className="btn-action danger" title="Authorized Reversal" onClick={() => { setReverseTransactionId(group.payment_transaction_id); setReverseReason(''); setReverseModalOpen(true); }}>
+                                <i className="fa-solid fa-arrow-rotate-left"></i>
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
 
-                      {isExpanded && group.ids.length > 1 && (
-                        group.ids.map((id: number) => {
-                          const p = paymentHistory.find((x: any) => x.id === id);
-                          if (!p) return null;
+                      {groupPayments.length > 1 && (
+                        groupPayments.map((p: any) => {
                           
                           let individualCoverageDisplay = '—';
                           if (p.month_covered && tenant?.registration_date) {
-                            const regDate = new Date(tenant.registration_date);
-                            const fixedDay = regDate.getDate();
-                            const startObj = new Date(p.month_covered);
-                            startObj.setDate(fixedDay);
-                            const endObj = new Date(startObj);
-                            endObj.setMonth(endObj.getMonth() + 1);
-                            if (endObj.getDate() !== fixedDay) endObj.setDate(0); 
-                            individualCoverageDisplay = `${startObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} - ${endObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
+                            individualCoverageDisplay = formatCoveragePeriod(
+                              String(p.month_covered),
+                              tenant.registration_date
+                            );
                           }
 
                           const paidDisplay = Number(p.amount_paid ?? p.amount);
                           const penaltyDisplay = Number(p.penalty) || 0;
 
                           return (
-                            <tr key={`child-${id}`} style={{ background: '#f8fafc', fontSize: '12px' }}>
+                            <tr key={`child-${p.id}`} style={{ background: '#f8fafc', fontSize: '12px' }}>
                               <td style={{ paddingLeft: '32px' }}>{p.payment_date ? new Date(p.payment_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}</td>
                               <td>
                                 <strong>₱{paidDisplay.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
@@ -816,14 +891,8 @@ export default function StallDetails() {
                               <td><span className={`status-badge ${p.status?.toLowerCase() || 'paid'}`}>{p.status || 'Paid'}</span></td>
                               <td>
                                 <div style={{ display: 'flex', gap: '6px', justifyContent: 'center' }}>
-                                  <button className="btn-action" title="Edit this month's OR" onClick={() => { setEditingPayment({ ...p, ids: [p.id] }); setEditOrNumber(p.receipt_number || ''); setEditReceiptModalOpen(true); }} style={{ color: '#f59e0b' }}>
-                                    <i className="fa-solid fa-pen"></i>
-                                  </button>
                                   <button className="btn-action" title="Print this month" onClick={() => navigate(`/receipt?id=${p.id}`)} style={{ color: '#3b82f6' }}>
                                     <i className="fa-solid fa-print"></i>
-                                  </button>
-                                  <button className="btn-action danger" title="Delete this month" onClick={() => { setSelectedPaymentToDelete(p); setDeletePaymentModalOpen(true); }}>
-                                    <i className="fa-solid fa-trash"></i>
                                   </button>
                                 </div>
                               </td>
@@ -837,6 +906,13 @@ export default function StallDetails() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            currentPage={paginatedReceipts.currentPage}
+            pageCount={paginatedReceipts.pageCount}
+            pageSize={paginatedReceipts.pageSize}
+            totalItems={groupedReceipts.length}
+            onPageChange={paginatedReceipts.setPage}
+          />
         </div>
       )}
 
@@ -851,7 +927,7 @@ export default function StallDetails() {
               <button onClick={handlePayBalanceClick} className="btn-primary" style={{ background: '#059669', borderColor: '#059669' }}>
                 <i className="fa-solid fa-money-bill-wave"></i> Pay Balance
               </button>
-            ) : (
+            ) : isCurrentMonthPaid ? null : (
               <Link to={`/pay-rent?stall=${stall.id}`} className="btn-primary">
                 <i className="fa-solid fa-money-bill-wave"></i> Record Rent Payment
               </Link>
@@ -872,7 +948,7 @@ export default function StallDetails() {
           <div className="modal-box">
             <div className="modal-icon danger-icon"><i className="fa-solid fa-user-slash"></i></div>
             <h3>Vacate this stall?</h3>
-            <p>This will <strong>permanently delete</strong> the tenant and all their payment history from the database. This cannot be undone.</p>
+            <p>This will deactivate the tenant and terminate the contract while preserving tenant and financial history.</p>
             <div className="modal-details">
               <div><strong>Stall:</strong> {stall.stall_number}</div>
               <div><strong>Tenant:</strong> {tenant?.full_name || 'Unknown'}</div>
@@ -880,7 +956,7 @@ export default function StallDetails() {
             <div className="modal-actions">
               <button className="btn-cancel" onClick={() => setVacateModalOpen(false)} disabled={isDeleting}>Cancel</button>
               <button className="btn-danger" onClick={handleVacate} disabled={isDeleting}>
-                {isDeleting ? 'Deleting...' : 'Delete & Vacate'}
+                {isDeleting ? 'Processing...' : 'Vacate Stall'}
               </button>
             </div>
           </div>
@@ -1076,6 +1152,32 @@ export default function StallDetails() {
               </button>
             </div>
             
+          </div>
+        </div>
+      )}
+
+      {reverseModalOpen && (
+        <div className="modal-backdrop active" onClick={(event) => { if (event.target === event.currentTarget) setReverseModalOpen(false) }}>
+          <div className="modal-box" style={{ maxWidth: '440px' }}>
+            <div className="modal-icon danger-icon"><i className="fa-solid fa-arrow-rotate-left"></i></div>
+            <h3>Reverse Confirmed Payment</h3>
+            <p>This authorized action reverses the Treasury transaction, restores unpaid obligations, and preserves the original audit trail.</p>
+            <div className="input-group" style={{ margin: '16px 0 24px' }}>
+              <label>Reversal Reason <span style={{ color: '#dc2626' }}>*</span></label>
+              <textarea
+                value={reverseReason}
+                onChange={event => setReverseReason(event.target.value)}
+                placeholder="Explain the reason for the correction"
+                rows={4}
+                style={{ width: '100%', padding: '10px', border: '1px solid #cbd5e1', borderRadius: '6px' }}
+              />
+            </div>
+            <div className="modal-actions">
+              <button className="btn-cancel" onClick={() => setReverseModalOpen(false)} disabled={isActionLoading}>Cancel</button>
+              <button className="btn-danger" onClick={handleReversePayment} disabled={isActionLoading || !reverseReason.trim()}>
+                {isActionLoading ? 'Reversing...' : 'Reverse Payment'}
+              </button>
+            </div>
           </div>
         </div>
       )}
