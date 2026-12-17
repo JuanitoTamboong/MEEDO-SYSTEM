@@ -235,10 +235,32 @@
     height: 32px;
     min-height: 32px;
     padding: 0;
-    font-size: 12px;
+    border-radius: 8px;
+    font-size: 13px;
 }
 
 .contract-directory-table td:last-child .action-buttons { justify-content: center; }
+
+.action-buttons .contract-action-approve {
+    border-color: #a7f3d0;
+    background: #ecfdf5;
+    color: #047857;
+}
+.action-buttons .contract-action-approve:hover { border-color: #6ee7b7; background: #d1fae5; }
+
+.action-buttons .contract-action-renew {
+    border-color: #bfdbfe;
+    background: #eff6ff;
+    color: #2563eb;
+}
+.action-buttons .contract-action-renew:hover { border-color: #93c5fd; background: #dbeafe; }
+
+.action-buttons .contract-action-pay {
+    border-color: #fde68a;
+    background: #fffbeb;
+    color: #b45309;
+}
+.action-buttons .contract-action-pay:hover { border-color: #fcd34d; background: #fef3c7; }
 
 .action-buttons .payment-history-view {
     width: 26px;
@@ -248,7 +270,14 @@
     font-size: 10px;
 }
 
-.action-buttons .btn-icon.danger { border-color: #f2cccc; color: #dc2626; }
+.action-buttons .contract-action-view {
+    border-color: #bfdbfe;
+    background: #eff6ff;
+    color: #2563eb;
+}
+.action-buttons .contract-action-view:hover { border-color: #93c5fd; background: #dbeafe; }
+
+.action-buttons .btn-icon.danger { border-color: #f2cccc; background: #fff7f7; color: #dc2626; }
 .action-buttons .btn-icon.danger:hover { background: #fff0f0; border-color: #dc2626; }
 
 .contracts-page .modal-backdrop {

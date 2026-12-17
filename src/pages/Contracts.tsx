@@ -23,6 +23,7 @@ export default function Contracts() {
 
   const [extendModalOpen, setExtendModalOpen] = useState(false);
   const [undoModalOpen, setUndoModalOpen] = useState(false);
+  const [activateModalOpen, setActivateModalOpen] = useState(false);
   const [detailsModalOpen, setDetailsModalOpen] = useState(false);
   const [payBalanceModalOpen, setPayBalanceModalOpen] = useState(false);
 
@@ -332,8 +333,6 @@ export default function Contracts() {
       return;
     }
 
-    if (!window.confirm(`Approve and activate the contract for ${contract.full_name}?`)) return;
-
     setIsActionLoading(true);
     try {
       const { data, error } = await supabase
@@ -354,9 +353,11 @@ export default function Contracts() {
         contract.id
       );
 
+      setActivateModalOpen(false);
       setSuccessMsg(`Contract for ${contract.full_name} is now active.`);
       await fetchContracts();
     } catch (err) {
+      setActivateModalOpen(false);
       setErrorMsg(err instanceof Error ? err.message : 'Unable to activate this contract.');
     } finally {
       setIsActionLoading(false);
@@ -777,36 +778,51 @@ export default function Contracts() {
                         <div className="action-buttons">
                           {['Processing', 'Pending'].includes(c.status) ? (
                             <button
-                              className="btn-extend"
-                              onClick={() => handleActivateContract(c)}
+                              className="btn-icon contract-action-approve"
+                              title="Approve and activate contract"
+                              aria-label="Approve and activate contract"
+                              onClick={() => {
+                                setSelectedContract(c);
+                                setActivateModalOpen(true);
+                              }}
                               disabled={isActionLoading}
                             >
-                              <i className="fa-solid fa-circle-check"></i> Approve & Activate
+                              <i className="fa-solid fa-circle-check" aria-hidden="true"></i>
                             </button>
                           ) : (
-                            <button className="btn-extend" onClick={() => openExtendModal(c)}>
-                              <i className="fa-solid fa-calendar-plus"></i>
-                              {c.status === 'No Contract' ? 'Start Processing' : 'Renew Contract'}
+                            <button
+                              className="btn-icon contract-action-renew"
+                              title={c.status === 'No Contract' ? 'Start contract processing' : 'Renew contract'}
+                              aria-label={c.status === 'No Contract' ? 'Start contract processing' : 'Renew contract'}
+                              onClick={() => openExtendModal(c)}
+                            >
+                              <i className="fa-solid fa-calendar-plus" aria-hidden="true"></i>
                             </button>
                           )}
 
                           {Number(c.remaining_total) > 0 && (
                             <button
-                              className="btn-pay-balance"
+                              className="btn-icon contract-action-pay"
                               title="Pay outstanding balance"
+                              aria-label="Pay outstanding balance"
                               onClick={() => openPayBalanceModal(c)}
                             >
-                              <i className="fa-solid fa-money-bill-wave"></i> Pay Balance
+                              <i className="fa-solid fa-money-bill-wave" aria-hidden="true"></i>
                             </button>
                           )}
 
-                          <button className="btn-icon payment-history-view" title="View Payment History" aria-label="View Payment History" onClick={() => handleViewDetails(c)}>
+                          <button className="btn-icon payment-history-view contract-action-view" title="View Payment History" aria-label="View Payment History" onClick={() => handleViewDetails(c)}>
                             <i className="fa-solid fa-eye" aria-hidden="true"></i>
                           </button>
 
                           {['Active', 'Expired'].includes(c.status) && (
-                            <button className="btn-icon danger" onClick={() => { setSelectedContract(c); setUndoModalOpen(true); }}>
-                              <i className="fa-solid fa-rotate-left"></i>
+                            <button
+                              className="btn-icon danger"
+                              title="Undo contract extension"
+                              aria-label="Undo contract extension"
+                              onClick={() => { setSelectedContract(c); setUndoModalOpen(true); }}
+                            >
+                              <i className="fa-solid fa-rotate-left" aria-hidden="true"></i>
                             </button>
                           )}
                         </div>
@@ -1079,6 +1095,35 @@ export default function Contracts() {
                     Pay ₱{unpaidBillsList.slice(0, payMonths).reduce((sum, b) => sum + Number(b.amount) + (b.status === 'Overdue' ? Number(b.penalty) : 0), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </>
                 )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activateModalOpen && selectedContract && (
+        <div
+          className="modal-backdrop active"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !isActionLoading) {
+              setActivateModalOpen(false);
+            }
+          }}
+        >
+          <div className="modal-box" style={{ maxWidth: '440px', width: '100%' }}>
+            <div className="modal-content-scroll">
+              <div className="modal-icon info-icon"><i className="fa-solid fa-circle-check"></i></div>
+              <h3>Approve and activate contract?</h3>
+              <p>This will activate the contract for the tenant.</p>
+              <div className="modal-details">
+                <div><strong>Tenant:</strong> {selectedContract.full_name}</div>
+                <div><strong>Stall:</strong> {selectedContract.stall_number}</div>
+              </div>
+            </div>
+            <div className="modal-actions">
+              <button className="btn-cancel" onClick={() => setActivateModalOpen(false)} disabled={isActionLoading}>Cancel</button>
+              <button className="btn-primary" onClick={() => handleActivateContract(selectedContract)} disabled={isActionLoading}>
+                <i className="fa-solid fa-check"></i> {isActionLoading ? 'Activating...' : 'Approve & Activate'}
               </button>
             </div>
           </div>

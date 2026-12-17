@@ -84,6 +84,15 @@
     padding-bottom: 0;
 }
 
+.tenant-information-panel .info-row {
+    justify-content: flex-start;
+    gap: 12px;
+}
+
+.tenant-information-panel .info-value {
+    text-align: left;
+}
+
 .info-label {
     font-size: 13px;
     color: #64748b;

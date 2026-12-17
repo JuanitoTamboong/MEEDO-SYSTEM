@@ -706,7 +706,7 @@ export default function StallDetails() {
       </div>
 
       {tenant && (
-        <div className="data-panel" style={{ marginBottom: '24px' }}>
+        <div className="data-panel tenant-information-panel" style={{ marginBottom: '24px' }}>
           <div className="data-header"><h2>Tenant Information</h2></div>
           <div className="panel-body" style={{ padding: '24px' }}>
             <div className="grid-2-col">
