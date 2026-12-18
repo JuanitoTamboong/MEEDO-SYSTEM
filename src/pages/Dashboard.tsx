@@ -202,10 +202,10 @@ export default function Dashboard() {
           <section className="dashboard-metric-group" aria-labelledby="tenant-contract-title">
             <h2 id="tenant-contract-title" className="dashboard-group-title">Tenants &amp; Contracts</h2>
             <div className="metrics">
-              <article className="metric-card metric-success">
+              <Link className="metric-card metric-success" to="/tenants">
                 <div className="metric-icon"><i className="fa-solid fa-users"></i></div>
                 <span><small>Total Tenants</small><strong>{overview.tenants}</strong><em>All registered tenants</em></span>
-              </article>
+              </Link>
               <Link className="metric-card metric-primary" to="/contracts?status=Active">
                 <div className="metric-icon"><i className="fa-solid fa-file-contract"></i></div>
                 <span><small>Active Contracts</small><strong>{overview.activeContracts}</strong><em>Approved agreements</em></span>
