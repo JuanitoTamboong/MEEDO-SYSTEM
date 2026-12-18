@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '../supabase/lib/supabase';
+import { getOverdueStallIds } from '../lib/finance';
 import { getStallPaymentStatus } from '../lib/stall-payment-status';
 import logo from '../assets/images/meedo-logo.png'; 
 import '../css/dashboard.css';
@@ -56,7 +57,7 @@ export default function Dashboard() {
           supabase.from('tenants').select('id', { count: 'exact', head: true }).eq('status', 'inactive'),
           supabase.from('tenants').select('id, stall_id, registration_date').eq('status', 'active'),
           supabase.from('contracts').select('status'),
-          supabase.from('payments').select('id, status, due_date, stall_id, month_covered, grace_period_days').order('due_date', { ascending: true }),
+          supabase.from('payments').select('id, status, amount, amount_paid, due_date, stall_id, month_covered, grace_period_days').order('due_date', { ascending: true }),
           supabase.from('payment_transactions').select('total_amount').eq('confirmation_status', 'Confirmed')
         ]);
 
@@ -103,7 +104,7 @@ export default function Dashboard() {
           const stallPayments = payments.filter(payment => payment.stall_id === stall.id);
           return getStallPaymentStatus(stall.status, activeTenant, stallPayments, today);
         });
-        const overdue = accountStatuses.filter(status => status === 'Overdue').length;
+        const overdue = getOverdueStallIds(payments).size;
         const unpaid = accountStatuses.filter(status => status === 'Pending').length;
         const paid = accountStatuses.filter(status => status === 'Paid').length;
         const collections = (transactionsData || []).reduce(

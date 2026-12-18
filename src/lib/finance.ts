@@ -5,6 +5,15 @@ export interface RentalObligation {
   overdueDays: number;
 }
 
+interface RentalPaymentForOverdueCount {
+  stall_id: number | null;
+  status: string;
+  amount: number;
+  amount_paid: number | null;
+  due_date: string | null;
+  grace_period_days: number | null;
+}
+
 export function getRentalCoverageEndDate(
   billingStartDate: string | Date | null
 ): Date | null {
@@ -52,4 +61,27 @@ export function calculateRentalObligation(
     totalDue: (principal + penaltyCents) / 100,
     overdueDays
   };
+}
+
+export function getOverdueStallIds(
+  payments: readonly RentalPaymentForOverdueCount[]
+): Set<number | null> {
+  const overdueStallIds = new Set<number | null>();
+
+  payments.forEach(payment => {
+    if (payment.status === 'Paid') return;
+
+    const coverageEndDate = getRentalCoverageEndDate(payment.due_date);
+    if (!coverageEndDate) return;
+
+    const obligation = calculateRentalObligation(
+      payment.amount,
+      payment.amount_paid || 0,
+      coverageEndDate,
+      payment.grace_period_days || 3
+    );
+    if (obligation.overdueDays > 0) overdueStallIds.add(payment.stall_id);
+  });
+
+  return overdueStallIds;
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../supabase/lib/supabase';
-import { calculateRentalObligation, getRentalCoverageEndDate } from '../lib/finance';
+import { calculateRentalObligation, getOverdueStallIds, getRentalCoverageEndDate } from '../lib/finance';
 import { getStallPaymentStatus } from '../lib/stall-payment-status';
 import { Pagination } from '../components/Pagination';
 import { usePaginatedItems } from '../lib/usePaginatedItems';
@@ -74,6 +74,7 @@ export default function StallMonitoring() {
 
       const today = new Date();
       today.setHours(0, 0, 0, 0);
+      const overdueStallIds = getOverdueStallIds(paymentsData || []);
 
       const mappedStalls: Stall[] = (stallsData || []).map((stall) => {
         const activeTenant = tenantsData?.find(
@@ -103,12 +104,9 @@ export default function StallMonitoring() {
           (item) => item.id === stall.section_id
         );
 
-        const paymentStatus = getStallPaymentStatus(
-          stall.status,
-          activeTenant,
-          stallPayments,
-          today
-        );
+        const paymentStatus = overdueStallIds.has(stall.id)
+          ? 'Overdue'
+          : getStallPaymentStatus(stall.status, activeTenant, stallPayments, today);
 
         return {
           id: stall.id,
