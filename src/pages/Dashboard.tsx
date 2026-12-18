@@ -7,7 +7,7 @@ import '../css/dashboard.css';
 
 export default function Dashboard() {
   const [overview, setOverview] = useState({
-    stalls: 0, occupied: 0, vacant: 0, maintenance: 0, tenants: 0,
+    stalls: 0, occupied: 0, vacant: 0, maintenance: 0, tenants: 0, inactiveTenants: 0,
     activeContracts: 0, processingContracts: 0, paid: 0, unpaid: 0,
     overdue: 0, collections: 0
   });
@@ -44,6 +44,7 @@ export default function Dashboard() {
           { data: stallsData },
           { data: sectionsData },
           { count: activeTenantCount },
+          { count: inactiveTenantCount },
           { data: activeTenantsData },
           { data: contractsData },
           { data: paymentsData },
@@ -52,6 +53,7 @@ export default function Dashboard() {
           supabase.from('stalls').select('id, section_id, stall_number, status, tenant_name').order('stall_number'),
           supabase.from('sections').select('id, section_name'),
           supabase.from('tenants').select('id', { count: 'exact', head: true }).eq('status', 'active'),
+          supabase.from('tenants').select('id', { count: 'exact', head: true }).eq('status', 'inactive'),
           supabase.from('tenants').select('id, stall_id, registration_date').eq('status', 'active'),
           supabase.from('contracts').select('status'),
           supabase.from('payments').select('id, status, due_date, stall_id, month_covered, grace_period_days').order('due_date', { ascending: true }),
@@ -115,6 +117,7 @@ export default function Dashboard() {
           vacant,
           maintenance,
           tenants: activeTenantCount || 0,
+          inactiveTenants: inactiveTenantCount || 0,
           activeContracts: contracts.filter(contract => contract.status === 'Active').length,
           processingContracts: contracts.filter(contract => contract.status === 'Processing' || contract.status === 'Pending').length,
           paid,
@@ -205,6 +208,10 @@ export default function Dashboard() {
               <Link className="metric-card metric-success" to="/tenants?tenant=active">
                 <div className="metric-icon"><i className="fa-solid fa-users"></i></div>
                 <span><small>Active Tenants</small><strong>{overview.tenants}</strong><em>Currently registered</em></span>
+              </Link>
+              <Link className="metric-card metric-warning" to="/tenants?tenant=inactive">
+                <div className="metric-icon"><i className="fa-solid fa-user-slash"></i></div>
+                <span><small>Inactive Tenants</small><strong>{overview.inactiveTenants}</strong><em>Vacated or no longer active</em></span>
               </Link>
               <Link className="metric-card metric-primary" to="/contracts?status=Active">
                 <div className="metric-icon"><i className="fa-solid fa-file-contract"></i></div>
