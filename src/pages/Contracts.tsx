@@ -59,7 +59,9 @@ export default function Contracts() {
       if (tenantsData) {
         const enriched = tenantsData.map(t => {
           const stall = stallsData?.find(s => s.id === t.stall_id);
-          const existingContract = actualContracts?.find(c => c.tenant_id === t.id);
+          const existingContract = actualContracts?.find(
+            c => c.tenant_id === t.id && c.stall_id === t.stall_id
+          );
 
           let startDate = null;
           let endDateStr = null;

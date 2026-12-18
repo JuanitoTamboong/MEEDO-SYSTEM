@@ -18,6 +18,7 @@ interface RegistrationResult {
   stall_number: string;
   reactivated: boolean;
   current_month_already_paid: boolean;
+  existing_receipt_number: string | null;
   pending_months: number;
 }
 
@@ -126,6 +127,26 @@ export default function RegisterTenant() {
         if (tenantError) throw tenantError;
         if (!tenantData) throw new Error('This tenant is no longer inactive. Refresh the tenant directory and try again.');
 
+        const { data: previousContracts, error: contractError } = await supabase
+          .from('contracts')
+          .select('stall_id')
+          .eq('tenant_id', tenantData.id)
+          .order('updated_at', { ascending: false })
+          .limit(1);
+        if (contractError) throw contractError;
+
+        const previousStallId = tenantData.stall_id ?? previousContracts?.[0]?.stall_id ?? null;
+        const previousStallIsAvailable = previousStallId !== null
+          && (stallsData || []).some(stall => stall.id === previousStallId);
+        const requestedStallNumber = requestedStallId ? Number(requestedStallId) : null;
+        const requestedStallIsAvailable = requestedStallNumber !== null
+          && (stallsData || []).some(stall => stall.id === requestedStallNumber);
+        const stallIdToSelect = previousStallIsAvailable
+          ? String(previousStallId)
+          : requestedStallIsAvailable
+            ? String(requestedStallNumber)
+            : '';
+
         const registrationDate = dateKey(new Date());
         setFormData({
           full_name: tenantData.full_name || '',
@@ -134,7 +155,7 @@ export default function RegisterTenant() {
           street: tenantData.street || '',
           barangay: tenantData.barangay || '',
           city: tenantData.city || '',
-          stall_id: requestedStallId || '',
+          stall_id: stallIdToSelect,
           business_name: tenantData.business_name || '',
           registration_date: registrationDate
         });
@@ -265,7 +286,7 @@ export default function RegisterTenant() {
       setSuccessMsg(
         `Tenant ${formData.full_name} ${registration.reactivated ? 'reactivated' : 'registered'} successfully!` +
         (registration.current_month_already_paid
-          ? ' The registration month was already paid, so no extra charge was made. Any OR entered was not used.'
+          ? ` The registration month was already paid, so no extra charge was made.${registration.existing_receipt_number ? ` Existing OR #${registration.existing_receipt_number} was kept.` : ''} Any OR entered was not used.`
           : ` The registration-month rent was recorded using OR #${trimmedOr}.`) +
         (registration.pending_months > 0
           ? ` ${registration.pending_months} additional unpaid month(s) have been automatically billed.`
