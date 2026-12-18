@@ -129,7 +129,6 @@ export default function TenantDirectory() {
   );
 
   const activeCount = rows.filter(row => row.status.toLowerCase() === 'active').length;
-  const assignedCount = rows.filter(row => row.stall).length;
   const overdueCount = rows.filter(row => row.paymentStatus === 'Overdue').length;
   const hasFilters = search.trim() !== '' || sectionFilter !== 'all' || paymentFilter !== 'all'
     || contractFilter !== 'all' || tenantFilter !== 'all';
@@ -158,16 +157,8 @@ export default function TenantDirectory() {
 
       <section className="tenant-directory-summary" aria-label="Tenant overview">
         <article className="tenant-summary-card">
-          <span className="tenant-summary-icon summary-icon-blue"><i className="fa-solid fa-address-book"></i></span>
-          <span className="tenant-summary-copy"><small>Total Tenants</small><strong>{rows.length}</strong><em>All registered records</em></span>
-        </article>
-        <article className="tenant-summary-card">
           <span className="tenant-summary-icon summary-icon-green"><i className="fa-solid fa-user-check"></i></span>
           <span className="tenant-summary-copy"><small>Active Tenants</small><strong>{activeCount}</strong><em>Currently registered</em></span>
-        </article>
-        <article className="tenant-summary-card">
-          <span className="tenant-summary-icon summary-icon-violet"><i className="fa-solid fa-store"></i></span>
-          <span className="tenant-summary-copy"><small>With Stall Assignment</small><strong>{assignedCount}</strong><em>Linked to a stall</em></span>
         </article>
         <article className="tenant-summary-card">
           <span className="tenant-summary-icon summary-icon-red"><i className="fa-solid fa-triangle-exclamation"></i></span>
