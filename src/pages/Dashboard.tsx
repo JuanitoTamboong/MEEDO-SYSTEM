@@ -43,7 +43,7 @@ export default function Dashboard() {
         const [
           { data: stallsData },
           { data: sectionsData },
-          { count: tenantCount },
+          { count: activeTenantCount },
           { data: activeTenantsData },
           { data: contractsData },
           { data: paymentsData },
@@ -51,7 +51,7 @@ export default function Dashboard() {
         ] = await Promise.all([
           supabase.from('stalls').select('id, section_id, stall_number, status, tenant_name').order('stall_number'),
           supabase.from('sections').select('id, section_name'),
-          supabase.from('tenants').select('id', { count: 'exact', head: true }),
+          supabase.from('tenants').select('id', { count: 'exact', head: true }).eq('status', 'active'),
           supabase.from('tenants').select('id, stall_id, registration_date').eq('status', 'active'),
           supabase.from('contracts').select('status'),
           supabase.from('payments').select('id, status, due_date, stall_id, month_covered, grace_period_days').order('due_date', { ascending: true }),
@@ -114,7 +114,7 @@ export default function Dashboard() {
           occupied,
           vacant,
           maintenance,
-          tenants: tenantCount || 0,
+          tenants: activeTenantCount || 0,
           activeContracts: contracts.filter(contract => contract.status === 'Active').length,
           processingContracts: contracts.filter(contract => contract.status === 'Processing' || contract.status === 'Pending').length,
           paid,
@@ -202,9 +202,9 @@ export default function Dashboard() {
           <section className="dashboard-metric-group" aria-labelledby="tenant-contract-title">
             <h2 id="tenant-contract-title" className="dashboard-group-title">Tenants &amp; Contracts</h2>
             <div className="metrics">
-              <Link className="metric-card metric-success" to="/tenants">
+              <Link className="metric-card metric-success" to="/tenants?tenant=active">
                 <div className="metric-icon"><i className="fa-solid fa-users"></i></div>
-                <span><small>Total Tenants</small><strong>{overview.tenants}</strong><em>All registered tenants</em></span>
+                <span><small>Active Tenants</small><strong>{overview.tenants}</strong><em>Currently registered</em></span>
               </Link>
               <Link className="metric-card metric-primary" to="/contracts?status=Active">
                 <div className="metric-icon"><i className="fa-solid fa-file-contract"></i></div>

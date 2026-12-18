@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../supabase/lib/supabase';
 import { recordAuditLog } from '../supabase/lib/audit';
 import '../css/register-tenants.css';
@@ -13,10 +13,12 @@ interface AvailableStall {
   monthly_rent: number;
 }
 
-function monthKey(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  return `${y}-${m}-01`;
+interface RegistrationResult {
+  tenant_id: number;
+  stall_number: string;
+  reactivated: boolean;
+  current_month_already_paid: boolean;
+  pending_months: number;
 }
 
 function dateKey(d: Date): string {
@@ -24,12 +26,6 @@ function dateKey(d: Date): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
-}
-
-function dueDateForMonth(year: number, monthIndex: number, anchorDay: number): Date {
-  const lastDay = new Date(year, monthIndex + 1, 0).getDate();
-  const day = Math.min(anchorDay, lastDay);
-  return new Date(year, monthIndex, day);
 }
 
 function toDisplayDate(isoDate: string): string {
@@ -46,6 +42,11 @@ function toIsoDate(displayDate: string): string {
 }
 
 export default function RegisterTenant() {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const reactivationTenantId = searchParams.get('reactivate');
+  const requestedStallId = searchParams.get('stall');
+
   const [totalTenants, setTotalTenants] = useState(0);
   const [newThisMonth, setNewThisMonth] = useState(0);
   const [availableStalls, setAvailableStalls] = useState<AvailableStall[]>([]);
@@ -57,7 +58,7 @@ export default function RegisterTenant() {
     street: '',
     barangay: '',
     city: '',
-    stall_id: '',
+    stall_id: requestedStallId || '',
     business_name: '',
     registration_date: dateKey(new Date())
   });
@@ -69,12 +70,7 @@ export default function RegisterTenant() {
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
-  useEffect(() => {
-    fetchData();
-  }, []);
-
-  async function fetchData() {
-    setIsLoading(true);
+  const fetchData = useCallback(async (tenantIdToLoad = reactivationTenantId) => {
     try {
       const { count: tenantsCount } = await supabase
         .from('tenants')
@@ -119,12 +115,41 @@ export default function RegisterTenant() {
         }));
         setAvailableStalls(formattedStalls);
       }
+
+      if (tenantIdToLoad) {
+        const { data: tenantData, error: tenantError } = await supabase
+          .from('tenants')
+          .select('*')
+          .eq('id', tenantIdToLoad)
+          .eq('status', 'inactive')
+          .maybeSingle();
+        if (tenantError) throw tenantError;
+        if (!tenantData) throw new Error('This tenant is no longer inactive. Refresh the tenant directory and try again.');
+
+        const registrationDate = dateKey(new Date());
+        setFormData({
+          full_name: tenantData.full_name || '',
+          date_of_birth: tenantData.date_of_birth || '',
+          contact_number: tenantData.contact_number || '',
+          street: tenantData.street || '',
+          barangay: tenantData.barangay || '',
+          city: tenantData.city || '',
+          stall_id: requestedStallId || '',
+          business_name: tenantData.business_name || '',
+          registration_date: registrationDate
+        });
+        setRegDateDisplay(toDisplayDate(registrationDate));
+      }
     } catch (err: any) {
       setErrorMsg(err.message);
     } finally {
       setIsLoading(false);
     }
-  }
+  }, [reactivationTenantId, requestedStallId]);
+
+  useEffect(() => {
+    void Promise.resolve().then(() => fetchData());
+  }, [fetchData]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -150,13 +175,8 @@ export default function RegisterTenant() {
     setSuccessMsg('');
 
     const trimmedOr = orNumber.trim();
-    if (!trimmedOr) {
-      setErrorMsg('Please enter the official receipt number from the treasury.');
-      setIsSubmitting(false);
-      return;
-    }
-    if (!/^\d+$/.test(trimmedOr)) {
-      setErrorMsg('Receipt number must contain numbers only.');
+    if (trimmedOr && !/^\d{3,12}$/.test(trimmedOr)) {
+      setErrorMsg('Receipt number must contain 3 to 12 digits.');
       setIsSubmitting(false);
       return;
     }
@@ -190,127 +210,70 @@ export default function RegisterTenant() {
     }
 
     try {
-      const { data: existing } = await supabase
-        .from('tenants')
-        .select('id')
-        .ilike('full_name', formData.full_name.trim())
-        .eq('status', 'active')
-        .limit(1);
-
-      if (existing && existing.length > 0) {
-        throw new Error('An active tenant with this name already exists.');
-      }
-
       const selectedStall = availableStalls.find(s => s.id === Number(formData.stall_id));
       if (!selectedStall) throw new Error('Selected stall is no longer available.');
 
-      const { data: existingOr } = await supabase
-        .from('payments')
-        .select('stall_id')
-        .eq('receipt_number', trimmedOr)
-        .neq('stall_id', selectedStall.id)
-        .limit(1);
+      if (!reactivationTenantId) {
+        const { data: inactiveTenants, error: inactiveTenantError } = await supabase
+          .from('tenants')
+          .select('id, full_name, contact_number')
+          .eq('status', 'inactive')
+          .eq('contact_number', formData.contact_number.trim());
+        if (inactiveTenantError) throw inactiveTenantError;
 
-      if (existingOr && existingOr.length > 0) {
-        throw new Error(`Receipt number ${trimmedOr} is already used by another tenant. Please enter a unique OR.`);
+        const matchingInactiveTenants = (inactiveTenants || []).filter(
+          tenant => tenant.full_name.trim().toLowerCase() === formData.full_name.trim().toLowerCase()
+        );
+        if (matchingInactiveTenants.length > 1) {
+          throw new Error('More than one inactive tenant matches these details. Please resolve the duplicate records in Tenant Directory.');
+        }
+        if (matchingInactiveTenants.length === 1) {
+          navigate(
+            `/tenants?tenant=inactive&search=${encodeURIComponent(formData.full_name.trim())}&action=reactivate&stall=${selectedStall.id}`
+          );
+          return;
+        }
       }
 
-      const { data: tenantData, error: tenantError } = await supabase
-        .from('tenants')
-        .insert([{
-          full_name: formData.full_name.trim(),
-          date_of_birth: formData.date_of_birth || null,
-          contact_number: formData.contact_number.trim(),
-          street: formData.street.trim(),
-          barangay: formData.barangay.trim(),
-          city: formData.city.trim(),
-          stall_id: selectedStall.id,
-          business_name: formData.business_name.trim(),
-          status: 'active',
-          registration_date: formData.registration_date
-        }])
-        .select()
-        .single();
-
-      if (tenantError) throw tenantError;
-
-      await supabase
-        .from('stalls')
-        .update({ status: 'Occupied', tenant_name: formData.full_name.trim() })
-        .eq('id', selectedStall.id);
-
-      const today = new Date();
-      const anchorDay = regDateOnly.getDate();
-      const regMonthFirst = new Date(regDateOnly.getFullYear(), regDateOnly.getMonth(), 1);
-      const currentMonthFirst = new Date(today.getFullYear(), today.getMonth(), 1);
-
-      const firstPayment = {
-        stall_id: selectedStall.id,
-        tenant_id: tenantData.id,
-        tenant_name: formData.full_name.trim(),
-        amount: selectedStall.monthly_rent,
-        payment_date: dateKey(regDateOnly), // ✅ FIX: Uses manual registration date
-        due_date: dateKey(regDateOnly),
-        month_covered: monthKey(regMonthFirst),
-        status: 'Pending',
-        receipt_number: null
-      };
-
-      const pendingBills: any[] = [];
-      let cursor = new Date(regMonthFirst);
-      cursor.setMonth(cursor.getMonth() + 1);
-
-      while (cursor <= currentMonthFirst) {
-        const due = dueDateForMonth(cursor.getFullYear(), cursor.getMonth(), anchorDay);
-        pendingBills.push({
-          stall_id: selectedStall.id,
-          tenant_name: formData.full_name.trim(),
-          amount: selectedStall.monthly_rent,
-          payment_date: null,
-          due_date: dateKey(due),
-          month_covered: monthKey(cursor),
-          status: 'Pending',
-          receipt_number: null
-        });
-        cursor.setMonth(cursor.getMonth() + 1);
-      }
-
-      const { data: firstPaymentData, error: firstPayErr } = await supabase
-        .from('payments')
-        .insert([firstPayment])
-        .select()
-        .single();
-      if (firstPayErr) throw firstPayErr;
-
-      const { error: confirmError } = await supabase.rpc('confirm_rent_payment', {
-        p_payment_ids: [firstPaymentData.id],
-        p_receipt_number: trimmedOr
+      const { data: registrationData, error: registrationError } = await supabase.rpc('register_tenant_with_initial_rent', {
+        p_full_name: formData.full_name.trim(),
+        p_date_of_birth: formData.date_of_birth || null,
+        p_contact_number: formData.contact_number.trim(),
+        p_street: formData.street.trim() || null,
+        p_barangay: formData.barangay.trim() || null,
+        p_city: formData.city.trim() || null,
+        p_stall_id: selectedStall.id,
+        p_business_name: formData.business_name.trim(),
+        p_registration_date: formData.registration_date,
+        p_existing_tenant_id: reactivationTenantId ? Number(reactivationTenantId) : null,
+        p_receipt_number: trimmedOr || null
       });
-      if (confirmError) throw confirmError;
-
-      if (pendingBills.length > 0) {
-        const { error: billErr } = await supabase.from('payments').insert(pendingBills);
-        if (billErr) throw billErr;
+      if (registrationError) throw registrationError;
+      if (!registrationData || typeof registrationData !== 'object') {
+        throw new Error('Registration completed without a confirmation response. Refresh the tenant list before trying again.');
       }
-
-      const billSummary = pendingBills.length > 0
-        ? ` + ${pendingBills.length} pending month(s) back-billed.`
-        : ' No back-bills needed.';
+      const registration = registrationData as RegistrationResult;
 
       await recordAuditLog(
         'Register Tenant',
-        `Registered tenant '${formData.full_name}' to stall '${selectedStall.stall_number}' ` +
-        `(OR #${trimmedOr}, reg. date ${formData.registration_date}).${billSummary}`,
+        `${registration.reactivated ? 'Reactivated' : 'Registered'} tenant '${formData.full_name}' to stall '${registration.stall_number}' ` +
+        `(reg. date ${formData.registration_date}; ${registration.pending_months} pending month(s) back-billed).`,
         'Tenant',
-        tenantData.id
+        registration.tenant_id
       );
 
       setSuccessMsg(
-        `Tenant ${formData.full_name} registered successfully!` +
-        (pendingBills.length > 0
-          ? ` ${pendingBills.length} unpaid month(s) have been automatically billed.`
+        `Tenant ${formData.full_name} ${registration.reactivated ? 'reactivated' : 'registered'} successfully!` +
+        (registration.current_month_already_paid
+          ? ' The registration month was already paid, so no extra charge was made. Any OR entered was not used.'
+          : ` The registration-month rent was recorded using OR #${trimmedOr}.`) +
+        (registration.pending_months > 0
+          ? ` ${registration.pending_months} additional unpaid month(s) have been automatically billed.`
           : '')
       );
+      if (reactivationTenantId) {
+        navigate('/register-tenant', { replace: true });
+      }
 
       setFormData({
         full_name: '',
@@ -326,7 +289,9 @@ export default function RegisterTenant() {
       setRegDateDisplay(toDisplayDate(dateKey(new Date())));
       setOrNumber('');
 
-      fetchData();
+      if (!reactivationTenantId) {
+        void fetchData(null);
+      }
 
     } catch (error: any) {
       setErrorMsg(error.message || 'An error occurred while registering the tenant.');
@@ -351,8 +316,8 @@ export default function RegisterTenant() {
     <div className="content-wrapper">
       <div className="page-header">
         <div>
-          <h1>Register Tenant</h1>
-          <p>Add a new business to the market and assign a stall.</p>
+          <h1>{reactivationTenantId ? 'Reactivate Tenant' : 'Register Tenant'}</h1>
+          <p>{reactivationTenantId ? 'Review the tenant details, choose a vacant stall, and complete the reactivation.' : 'Add a new business to the market and assign a stall.'}</p>
         </div>
         <div className="header-actions">
           <Link to="/dashboard" className="btn-secondary">
@@ -388,7 +353,7 @@ export default function RegisterTenant() {
       <div className="form-container">
         <div className="form-header-bar">
           <div className="form-header-title">
-            <i className="fa-solid fa-file-invoice"></i> Tenant Registration Form
+            <i className="fa-solid fa-file-invoice"></i> {reactivationTenantId ? 'Tenant Reactivation Form' : 'Tenant Registration Form'}
           </div>
           <div className="form-header-help">
             All fields marked with <span style={{ color: '#dc2626' }}>*</span> are required.
@@ -526,15 +491,14 @@ export default function RegisterTenant() {
                 </div>
 
                 <div className="input-group">
-                  <label>Official Receipt No. <span className="required">*</span></label>
+                  <label>Official Receipt No.</label>
                   <input
                     type="text"
                     value={orNumber}
                     onChange={(e) => setOrNumber(e.target.value)}
-                    placeholder="Enter OR number from treasury"
+                    placeholder="Required unless this month is already paid"
                     autoComplete="off"
                     maxLength={12}
-                    required
                   />
                 </div>
               </div>
@@ -552,8 +516,8 @@ export default function RegisterTenant() {
               }}>
                 Clear Form
               </button>
-              <button type="submit" className="btn-primary" disabled={isSubmitting || !orNumber.trim()}>
-                <i className="fa-solid fa-plus"></i> {isSubmitting ? 'Registering...' : 'Register Tenant'}
+              <button type="submit" className="btn-primary" disabled={isSubmitting}>
+                <i className="fa-solid fa-plus"></i> {isSubmitting ? 'Saving...' : reactivationTenantId ? 'Reactivate Tenant' : 'Register Tenant'}
               </button>
             </div>
           </form>
