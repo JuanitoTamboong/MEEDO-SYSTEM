@@ -266,6 +266,7 @@ export default function TenantDirectory() {
             <table className="tenant-directory-table">
               <thead>
                 <tr>
+                  <th style={{ width: '56px' }}>No.</th>
                   <th>Tenant</th>
                   <th>Stall & Section</th>
                   <th>Contact</th>
@@ -276,8 +277,9 @@ export default function TenantDirectory() {
                 </tr>
               </thead>
               <tbody>
-                {paginatedRows.items.map(row => (
+                {paginatedRows.items.map((row, index) => (
                   <tr key={row.id}>
+                    <td>{(paginatedRows.currentPage - 1) * paginatedRows.pageSize + index + 1}</td>
                     <td>
                       <div className="tenant-directory-person">
                         <span className="tenant-avatar">{row.full_name.trim().charAt(0).toUpperCase() || '?'}</span>

@@ -105,12 +105,13 @@
     font-size: 12px;
 }
 
-.contract-directory-table th:nth-child(1), .contract-directory-table td:nth-child(1) { width: 20%; }
-.contract-directory-table th:nth-child(2), .contract-directory-table td:nth-child(2) { width: 8%; }
-.contract-directory-table th:nth-child(3), .contract-directory-table td:nth-child(3) { width: 20%; }
-.contract-directory-table th:nth-child(4), .contract-directory-table td:nth-child(4) { width: 15%; }
-.contract-directory-table th:nth-child(5), .contract-directory-table td:nth-child(5) { width: 12%; text-align: center; }
-.contract-directory-table th:nth-child(6), .contract-directory-table td:nth-child(6) { width: 25%; min-width: max-content; }
+.contract-directory-table th:nth-child(1), .contract-directory-table td:nth-child(1) { width: 5%; }
+.contract-directory-table th:nth-child(2), .contract-directory-table td:nth-child(2) { width: 20%; }
+.contract-directory-table th:nth-child(3), .contract-directory-table td:nth-child(3) { width: 8%; }
+.contract-directory-table th:nth-child(4), .contract-directory-table td:nth-child(4) { width: 20%; }
+.contract-directory-table th:nth-child(5), .contract-directory-table td:nth-child(5) { width: 15%; }
+.contract-directory-table th:nth-child(6), .contract-directory-table td:nth-child(6) { width: 12%; text-align: center; }
+.contract-directory-table th:nth-child(7), .contract-directory-table td:nth-child(7) { width: 20%; min-width: max-content; }
 
 .tenant-name {
     margin-bottom: 4px;

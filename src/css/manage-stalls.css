@@ -391,6 +391,20 @@
     font-style: italic;
 }
 
+.stall-area {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+    color: #64748b;
+    font-size: 12px;
+}
+
+.stall-area i {
+    width: 14px;
+    color: #94a3b8;
+}
+
 .stall-price {
     font-size: 16px;
     font-weight: 700;

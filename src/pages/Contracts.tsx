@@ -721,6 +721,7 @@ export default function Contracts() {
           <table className="contract-directory-table">
             <thead>
               <tr>
+                <th>No.</th>
                 <th>Tenant & Business</th>
                 <th>Stall</th>
                 <th>Contract Period</th>
@@ -731,10 +732,11 @@ export default function Contracts() {
             </thead>
             <tbody>
               {filteredContracts.length === 0 ? (
-                <tr><td colSpan={6} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>No contracts found.</td></tr>
+                <tr><td colSpan={7} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>No contracts found.</td></tr>
               ) : (
-                paginatedContracts.items.map(c => (
+                paginatedContracts.items.map((c, index) => (
                   <tr key={c.id}>
+                    <td>{(paginatedContracts.currentPage - 1) * paginatedContracts.pageSize + index + 1}</td>
                     <td>
                       <div className="tenant-name">{c.full_name}</div>
                       <div className="tenant-business">{c.business_name}</div>
@@ -1164,6 +1166,7 @@ export default function Contracts() {
                 <table>
                   <thead>
                     <tr>
+                      <th>No.</th>
                       <th>Coverage Period</th>
                       <th>Amount</th>
                       <th>Penalty</th>
@@ -1174,10 +1177,11 @@ export default function Contracts() {
                   </thead>
                   <tbody>
                     {contractDetails.length === 0 ? (
-                      <tr><td colSpan={6} style={{ textAlign: 'center', padding: '24px', color: '#94a3b8' }}>No rent payments recorded for this contract period.</td></tr>
+                      <tr><td colSpan={7} style={{ textAlign: 'center', padding: '24px', color: '#94a3b8' }}>No rent payments recorded for this contract period.</td></tr>
                     ) : (
-                      paginatedContractDetails.items.map(p => (
+                      paginatedContractDetails.items.map((p, index) => (
                         <tr key={p.id} style={{ background: p.isRenewal ? '#f0fdf4' : 'transparent' }}>
+                          <td>{(paginatedContractDetails.currentPage - 1) * paginatedContractDetails.pageSize + index + 1}</td>
                           <td>
                             {p.isRenewal ? (
                               <div>

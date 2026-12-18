@@ -709,6 +709,7 @@ export default function StallDetails() {
             <table>
               <thead>
                 <tr>
+                  <th>No.</th>
                   <th>Month Covered</th>
                   <th>Coverage Period</th>
                   <th>Amount</th>
@@ -720,7 +721,7 @@ export default function StallDetails() {
                 </tr>
               </thead>
               <tbody>
-                {paginatedUnpaidBills.items.map(bill => {
+                {paginatedUnpaidBills.items.map((bill, index) => {
                   let coverageDisplay = '—';
                   if (bill.month_covered && tenant?.registration_date) {
                     coverageDisplay = formatCoveragePeriod(
@@ -731,6 +732,7 @@ export default function StallDetails() {
 
                   return (
                     <tr key={bill.id}>
+                      <td>{(paginatedUnpaidBills.currentPage - 1) * paginatedUnpaidBills.pageSize + index + 1}</td>
                       <td><strong>{new Date(String(bill.month_covered).replace('-partial', '')).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}{String(bill.month_covered).includes('-partial') && <span style={{ color: '#f59e0b', marginLeft: '6px', fontSize: '11px' }}>(partial)</span>}</strong></td>
                       <td style={{ color: '#64748b', fontSize: '12px' }}>{coverageDisplay}</td>
                       <td>₱{Number(bill.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
@@ -778,6 +780,7 @@ export default function StallDetails() {
             <table>
               <thead>
                 <tr>
+                  <th>No.</th>
                   <th>Date Paid</th>
                   <th>Amount Paid</th>
                   <th>Receipt #</th>
@@ -787,7 +790,16 @@ export default function StallDetails() {
                 </tr>
               </thead>
               <tbody>
-                {paginatedReceipts.items.map((group: any) => {
+                {paginatedReceipts.items.map((group: any, index: number) => {
+                  const rowsBeforeGroup = groupedReceipts
+                    .slice(0, (paginatedReceipts.currentPage - 1) * paginatedReceipts.pageSize + index)
+                    .reduce((count, previousGroup: any) => {
+                      const previousPayments = previousGroup.ids
+                        .map((id: number) => paymentHistory.find((payment: any) => payment.id === id))
+                        .filter((payment: any) => payment).length;
+                      return count + 1 + (previousPayments > 1 ? previousPayments : 0);
+                    }, 0);
+                  const rowNumber = rowsBeforeGroup + 1;
                   const key = group.receipt_number || `solo-${group.ids[0]}`;
                   const groupPayments = group.ids
                     .map((id: number) => paymentHistory.find((payment: any) => payment.id === id))
@@ -811,6 +823,7 @@ export default function StallDetails() {
                   return (
                     <React.Fragment key={key}>
                       <tr>
+                        <td>{rowNumber}</td>
                         <td>{group.payment_date ? new Date(group.payment_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}</td>
                         <td>
                           <strong>₱{Number(group.total).toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
@@ -838,7 +851,7 @@ export default function StallDetails() {
                       </tr>
 
                       {groupPayments.length > 1 && (
-                        groupPayments.map((p: any) => {
+                        groupPayments.map((p: any, paymentIndex: number) => {
                           
                           let individualCoverageDisplay = '—';
                           if (p.month_covered && tenant?.registration_date) {
@@ -853,6 +866,7 @@ export default function StallDetails() {
 
                           return (
                             <tr key={`child-${p.id}`} style={{ background: '#f8fafc', fontSize: '12px' }}>
+                              <td>{`${rowNumber}.${paymentIndex + 1}`}</td>
                               <td style={{ paddingLeft: '32px' }}>{p.payment_date ? new Date(p.payment_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}</td>
                               <td>
                                 <strong>₱{paidDisplay.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>

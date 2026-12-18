@@ -151,6 +151,7 @@ export default function ActivityLogs() {
             <table className="logs-table">
               <thead>
                 <tr>
+                  <th style={{ width: '56px' }}>No.</th>
                   <th style={{ width: '180px' }}>Timestamp</th>
                   <th style={{ width: '200px' }}>User</th>
                   <th style={{ width: '150px' }}>Action</th>
@@ -159,7 +160,7 @@ export default function ActivityLogs() {
                 </tr>
               </thead>
               <tbody>
-                {paginatedLogs.items.map(log => {
+                {paginatedLogs.items.map((log, index) => {
                   const logDate = new Date(log.created_at);
                   const dateStr = logDate.toLocaleDateString('en-US', {
                     month: 'short', day: 'numeric', year: 'numeric', timeZone: 'Asia/Manila'
@@ -170,6 +171,7 @@ export default function ActivityLogs() {
 
                   return (
                     <tr key={log.id}>
+                      <td>{(paginatedLogs.currentPage - 1) * paginatedLogs.pageSize + index + 1}</td>
                       <td>
                         <div className="timestamp">{dateStr}</div>
                         <div className="timestamp-sub">{timeStr}</div>

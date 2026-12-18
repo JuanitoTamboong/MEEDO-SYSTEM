@@ -408,6 +408,10 @@ export default function ManageStalls() {
                               <i className="fa-solid fa-user-circle"></i>
                               {stall.tenant_name || 'No Tenant Assigned'}
                             </div>
+                            <div className="stall-area">
+                              <i className="fa-solid fa-ruler-combined"></i>
+                              Stall Area: {stall.area_sqm > 0 ? `${stall.area_sqm} sqm` : 'Not set'}
+                            </div>
                             <div className="stall-price">₱{stall.monthly_rent.toLocaleString(undefined, { minimumFractionDigits: 2 })} <span>/mo</span></div>
                           </div>
                           <div className="stall-bottom">

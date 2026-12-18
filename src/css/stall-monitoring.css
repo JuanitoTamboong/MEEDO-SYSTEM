@@ -257,25 +257,27 @@
     table-layout: fixed;
 }
 
-.stall-monitoring-page #stallsTable th:nth-child(1) { width: 9%; }
-.stall-monitoring-page #stallsTable th:nth-child(2) { width: 14%; }
-.stall-monitoring-page #stallsTable th:nth-child(3) { width: 10%; }
+.stall-monitoring-page #stallsTable th:nth-child(1) { width: 5%; }
+.stall-monitoring-page #stallsTable th:nth-child(2) { width: 9%; }
+.stall-monitoring-page #stallsTable th:nth-child(3) { width: 14%; }
 .stall-monitoring-page #stallsTable th:nth-child(4) { width: 9%; }
-.stall-monitoring-page #stallsTable th:nth-child(5) { width: 12%; }
-.stall-monitoring-page #stallsTable th:nth-child(6) { width: 12%; }
+.stall-monitoring-page #stallsTable th:nth-child(5) { width: 8%; }
+.stall-monitoring-page #stallsTable th:nth-child(6) { width: 11%; }
 .stall-monitoring-page #stallsTable th:nth-child(7) { width: 11%; }
-.stall-monitoring-page #stallsTable th:nth-child(8) { width: 12%; }
-.stall-monitoring-page #stallsTable th:nth-child(9) { width: 11%; }
+.stall-monitoring-page #stallsTable th:nth-child(8) { width: 10%; }
+.stall-monitoring-page #stallsTable th:nth-child(9) { width: 12%; }
+.stall-monitoring-page #stallsTable th:nth-child(10) { width: 11%; }
 
-.stall-monitoring-page .overdue-table th:nth-child(1) { width: 10%; }
-.stall-monitoring-page .overdue-table th:nth-child(2) { width: 15%; }
-.stall-monitoring-page .overdue-table th:nth-child(3) { width: 10%; }
-.stall-monitoring-page .overdue-table th:nth-child(4) { width: 12%; }
-.stall-monitoring-page .overdue-table th:nth-child(5) { width: 10%; }
-.stall-monitoring-page .overdue-table th:nth-child(6) { width: 11%; }
-.stall-monitoring-page .overdue-table th:nth-child(7) { width: 10%; }
-.stall-monitoring-page .overdue-table th:nth-child(8) { width: 12%; }
-.stall-monitoring-page .overdue-table th:nth-child(9) { width: 10%; }
+.stall-monitoring-page .overdue-table th:nth-child(1) { width: 5%; }
+.stall-monitoring-page .overdue-table th:nth-child(2) { width: 9%; }
+.stall-monitoring-page .overdue-table th:nth-child(3) { width: 14%; }
+.stall-monitoring-page .overdue-table th:nth-child(4) { width: 9%; }
+.stall-monitoring-page .overdue-table th:nth-child(5) { width: 12%; }
+.stall-monitoring-page .overdue-table th:nth-child(6) { width: 10%; }
+.stall-monitoring-page .overdue-table th:nth-child(7) { width: 11%; }
+.stall-monitoring-page .overdue-table th:nth-child(8) { width: 10%; }
+.stall-monitoring-page .overdue-table th:nth-child(9) { width: 12%; }
+.stall-monitoring-page .overdue-table th:nth-child(10) { width: 8%; }
 
 .stall-monitoring-page .table-responsive th {
     background: #f8fafc;

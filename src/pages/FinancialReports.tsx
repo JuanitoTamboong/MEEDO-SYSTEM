@@ -469,6 +469,7 @@ export default function FinancialReports() {
               <table id="monthlyTable">
                 <thead>
                   <tr>
+                    <th>No.</th>
                     <th>Date</th>
                     <th>Stall #</th>
                     <th>Tenant</th>
@@ -482,13 +483,14 @@ export default function FinancialReports() {
                 <tbody>
                   {monthlyPayments.length === 0 ? (
                     <tr>
-                      <td colSpan={8} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
+                      <td colSpan={9} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
                         No payments found for this period.
                       </td>
                     </tr>
                   ) : (
-                    paginatedMonthlyPayments.items.map(p => (
+                    paginatedMonthlyPayments.items.map((p, index) => (
                       <tr key={p.id}>
+                        <td>{(paginatedMonthlyPayments.currentPage - 1) * paginatedMonthlyPayments.pageSize + index + 1}</td>
                         <td>{formatDisplayDate(p.payment_date)}</td>
                         <td><strong>{p.stall_number || '—'}</strong></td>
                         <td>{p.display_tenant_name || '—'}</td>
@@ -554,6 +556,7 @@ export default function FinancialReports() {
               <table id="annualTable">
                 <thead>
                   <tr>
+                    <th>No.</th>
                     <th>Month</th>
                     <th>Payments</th>
                     <th>Rent</th>
@@ -563,7 +566,7 @@ export default function FinancialReports() {
                   </tr>
                 </thead>
                 <tbody>
-                  {monthsList.map(m => {
+                  {monthsList.map((m, index) => {
                     const data = annualData[m.num];
                     const total = data?.total || 0;
                     const count = data?.count || 0;
@@ -571,6 +574,7 @@ export default function FinancialReports() {
 
                     return (
                       <tr key={m.num}>
+                        <td>{index + 1}</td>
                         <td><strong>{m.name}</strong></td>
                         <td>{count}</td>
                         <td>{formatCurrency(data?.rent || 0)}</td>
@@ -604,6 +608,7 @@ export default function FinancialReports() {
               <table id="overdueTable">
                 <thead>
                   <tr>
+                    <th>No.</th>
                     <th>Stall #</th>
                     <th>Tenant</th>
                     <th>Section</th>
@@ -617,13 +622,14 @@ export default function FinancialReports() {
                 <tbody>
                   {overduePayments.length === 0 ? (
                     <tr>
-                      <td colSpan={8} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
+                      <td colSpan={9} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
                         No overdue accounts found.
                       </td>
                     </tr>
                   ) : (
-                    paginatedOverduePayments.items.map(o => (
+                    paginatedOverduePayments.items.map((o, index) => (
                       <tr key={o.id}>
+                        <td>{(paginatedOverduePayments.currentPage - 1) * paginatedOverduePayments.pageSize + index + 1}</td>
                         <td><strong style={{ color: '#dc2626' }}>{o.stall_number || '—'}</strong></td>
                         <td>{o.display_tenant_name || '—'}</td>
                         <td>{o.section_name || '—'}</td>
