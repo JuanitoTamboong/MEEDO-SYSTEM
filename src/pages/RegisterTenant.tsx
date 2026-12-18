@@ -51,6 +51,7 @@ export default function RegisterTenant() {
   const [totalTenants, setTotalTenants] = useState(0);
   const [newThisMonth, setNewThisMonth] = useState(0);
   const [availableStalls, setAvailableStalls] = useState<AvailableStall[]>([]);
+  const [paidReceiptsByMonth, setPaidReceiptsByMonth] = useState<Record<string, string | null>>({});
 
   const [formData, setFormData] = useState({
     full_name: '',
@@ -127,6 +128,24 @@ export default function RegisterTenant() {
         if (tenantError) throw tenantError;
         if (!tenantData) throw new Error('This tenant is no longer inactive. Refresh the tenant directory and try again.');
 
+        const { data: paidPayments, error: paidPaymentsError } = await supabase
+          .from('payments')
+          .select('month_covered, receipt_number, payment_transactions!fk_payments_transaction(receipt_number)')
+          .eq('tenant_id', tenantData.id)
+          .eq('status', 'Paid')
+          .order('month_covered', { ascending: false });
+        if (paidPaymentsError) throw paidPaymentsError;
+
+        const paidReceiptMap: Record<string, string | null> = {};
+        (paidPayments || []).forEach(payment => {
+          if (payment.month_covered) {
+            paidReceiptMap[payment.month_covered.slice(0, 7)] = payment.receipt_number
+              || payment.payment_transactions?.[0]?.receipt_number
+              || null;
+          }
+        });
+        setPaidReceiptsByMonth(paidReceiptMap);
+
         const { data: previousContracts, error: contractError } = await supabase
           .from('contracts')
           .select('stall_id')
@@ -148,6 +167,7 @@ export default function RegisterTenant() {
             : '';
 
         const registrationDate = dateKey(new Date());
+        setOrNumber(paidReceiptMap[registrationDate.slice(0, 7)] || '');
         setFormData({
           full_name: tenantData.full_name || '',
           date_of_birth: tenantData.date_of_birth || '',
@@ -160,6 +180,8 @@ export default function RegisterTenant() {
           registration_date: registrationDate
         });
         setRegDateDisplay(toDisplayDate(registrationDate));
+      } else {
+        setPaidReceiptsByMonth({});
       }
     } catch (err: any) {
       setErrorMsg(err.message);
@@ -186,7 +208,11 @@ export default function RegisterTenant() {
     if (value.length > 4) formatted += '/' + value.slice(4, 8);
 
     setRegDateDisplay(formatted);
-    setFormData({ ...formData, registration_date: toIsoDate(formatted) });
+    const isoDate = toIsoDate(formatted);
+    setFormData({ ...formData, registration_date: isoDate });
+    if (reactivationTenantId) {
+      setOrNumber(formatted.length === 10 ? paidReceiptsByMonth[isoDate.slice(0, 7)] || '' : '');
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -267,7 +293,7 @@ export default function RegisterTenant() {
         p_business_name: formData.business_name.trim(),
         p_registration_date: formData.registration_date,
         p_existing_tenant_id: reactivationTenantId ? Number(reactivationTenantId) : null,
-        p_receipt_number: trimmedOr || null
+        p_receipt_number: hasPaidRegistrationMonth ? null : (trimmedOr || null)
       });
       if (registrationError) throw registrationError;
       if (!registrationData || typeof registrationData !== 'object') {
@@ -321,6 +347,9 @@ export default function RegisterTenant() {
     }
   };
 
+  const registrationMonthKey = formData.registration_date.slice(0, 7);
+  const hasPaidRegistrationMonth = Boolean(reactivationTenantId)
+    && Object.prototype.hasOwnProperty.call(paidReceiptsByMonth, registrationMonthKey);
   const selectedStallDetails = availableStalls.find(s => s.id === Number(formData.stall_id));
 
   if (isLoading) {
@@ -495,6 +524,9 @@ export default function RegisterTenant() {
                       onChange={(e) => {
                         setFormData({ ...formData, registration_date: e.target.value });
                         setRegDateDisplay(toDisplayDate(e.target.value));
+                        if (reactivationTenantId) {
+                          setOrNumber(paidReceiptsByMonth[e.target.value.slice(0, 7)] || '');
+                        }
                       }}
                       max={dateKey(new Date())}
                       style={{
@@ -513,13 +545,19 @@ export default function RegisterTenant() {
 
                 <div className="input-group">
                   <label>Official Receipt No.</label>
+                  {hasPaidRegistrationMonth && (
+                    <small style={{ color: '#217346', marginTop: '-5px' }}>
+                      This month is already paid. The existing OR will be kept and no new charge will be made.
+                    </small>
+                  )}
                   <input
                     type="text"
                     value={orNumber}
                     onChange={(e) => setOrNumber(e.target.value)}
-                    placeholder="Required unless this month is already paid"
+                    placeholder={hasPaidRegistrationMonth ? 'Already paid' : 'Required unless this month is already paid'}
                     autoComplete="off"
                     maxLength={12}
+                    readOnly={hasPaidRegistrationMonth}
                   />
                 </div>
               </div>
