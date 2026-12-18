@@ -473,6 +473,7 @@ export default function StallMonitoring() {
             <table id="stallsTable">
               <thead>
                 <tr>
+                  <th>No.</th>
                   <th>Stall #</th>
                   <th>Tenant</th>
                   <th>Section</th>
@@ -488,12 +489,12 @@ export default function StallMonitoring() {
               <tbody>
                 {filteredStalls.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="empty-state">
+                    <td colSpan={10} className="empty-state">
                       No stalls found.
                     </td>
                   </tr>
                 ) : (
-                  paginatedStalls.items.map((stall) => {
+                  paginatedStalls.items.map((stall, index) => {
                     const stallStatusLabel = stall.status === 'Vacant' ? 'Available' : stall.status;
                     const stallStatusClass = stall.status === 'Occupied'
                       ? 'status-occupied'
@@ -513,6 +514,7 @@ export default function StallMonitoring() {
 
                     return (
                       <tr key={stall.id}>
+                        <td>{(paginatedStalls.currentPage - 1) * paginatedStalls.pageSize + index + 1}</td>
                         <td>
                           <strong>{stall.stall_number}</strong>
                         </td>
@@ -614,6 +616,7 @@ export default function StallMonitoring() {
             <table className="overdue-table">
               <thead>
                 <tr>
+                  <th>No.</th>
                   <th>Stall #</th>
                   <th>Tenant</th>
                   <th>Section</th>
@@ -627,7 +630,7 @@ export default function StallMonitoring() {
               </thead>
 
               <tbody>
-                {paginatedOverdue.items.map((overdue) => {
+                {paginatedOverdue.items.map((overdue, index) => {
                   const todayForCalc = new Date();
                   todayForCalc.setHours(0, 0, 0, 0);
 
@@ -642,6 +645,7 @@ export default function StallMonitoring() {
 
                   return (
                     <tr key={overdue.id}>
+                      <td>{(paginatedOverdue.currentPage - 1) * paginatedOverdue.pageSize + index + 1}</td>
                       <td>
                         <strong className="overdue-stall-number">
                           {overdue.stall_number}
