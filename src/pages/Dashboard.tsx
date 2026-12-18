@@ -192,6 +192,10 @@ export default function Dashboard() {
                 <div className="metric-icon"><i className="fa-solid fa-store"></i></div>
                 <span><small>Occupied Stalls</small><strong>{overview.occupied}</strong><em>Currently assigned</em></span>
               </Link>
+              <Link className="metric-card metric-warning" to="/stall-monitoring?status=Under%20Maintenance">
+                <div className="metric-icon"><i className="fa-solid fa-screwdriver-wrench"></i></div>
+                <span><small>Under Maintenance</small><strong>{overview.maintenance}</strong><em>Temporarily unavailable</em></span>
+              </Link>
             </div>
           </section>
 
@@ -228,18 +232,12 @@ export default function Dashboard() {
                 <div className="metric-icon"><i className="fa-solid fa-triangle-exclamation"></i></div>
                 <span><small>Overdue Accounts</small><strong>{overview.overdue}</strong><em>Require attention</em></span>
               </Link>
-            </div>
-          </section>
-
-          <section className="dashboard-metric-group" aria-labelledby="collection-title">
-            <h2 id="collection-title" className="dashboard-group-title">Collections</h2>
-            <div className="metrics">
               <Link className="metric-card metric-success" to="/financial-reports">
                 <div className="metric-icon"><i className="fa-solid fa-peso-sign"></i></div>
                 <span>
-                  <small>Total Rental Collections</small>
+                  <small>Total Collections</small>
                   <strong>₱{overview.collections.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                  <em>Treasury-confirmed transactions</em>
+                  <em>Treasury-confirmed</em>
                 </span>
               </Link>
             </div>

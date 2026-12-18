@@ -115,27 +115,46 @@ export default function FinancialReports() {
       if (paidData) {
         // Gumamit ng Set para hindi mag-doble kung may duplicate IDs
         const uniquePayments = Array.from(new Map(paidData.map(p => [p.id, p])).values());
+        const transactionGroups = new Map<string, any>();
 
-        const enriched = uniquePayments.map(p => {
+        uniquePayments.forEach(p => {
+          const key = p.payment_transaction_id
+            ? `transaction-${p.payment_transaction_id}`
+            : p.receipt_number
+              ? `receipt-${p.receipt_number}`
+              : `payment-${p.id}`;
+
           const stall = stallMap.get(p.stall_id);
           const section = stall ? sectionMap.get(stall.section_id) : null;
           const tenantInfo = tenantMap.get(p.stall_id);
           const baseAmount = Number(p.amount) || 0;
           const penalty = Number(p.penalty) || 0;
-          const totalPaid = baseAmount + penalty;
 
-          totalCollections += totalPaid;
-          totalPenalties += penalty;
+          if (!transactionGroups.has(key)) {
+            transactionGroups.set(key, {
+              id: p.payment_transaction_id || p.id,
+              payment_transaction_id: p.payment_transaction_id,
+              payment_date: p.payment_date,
+              stall_number: stall?.stall_number,
+              section_name: section?.section_name,
+              display_tenant_name: tenantInfo?.full_name || p.tenant_name,
+              receipt_number: p.receipt_number,
+              base_amount: 0,
+              penalty: 0,
+              total_paid: 0,
+            });
+          }
 
-          return {
-            ...p,
-            stall_number: stall?.stall_number,
-            section_name: section?.section_name,
-            display_tenant_name: tenantInfo?.full_name || p.tenant_name,
-            base_amount: baseAmount,
-            penalty,
-            total_paid: totalPaid,
-          };
+          const grouped = transactionGroups.get(key);
+          grouped.base_amount += baseAmount;
+          grouped.penalty += penalty;
+          grouped.total_paid += baseAmount + penalty;
+        });
+
+        const enriched = Array.from(transactionGroups.values());
+        enriched.forEach(p => {
+          totalCollections += p.total_paid;
+          totalPenalties += p.penalty;
         });
 
         paymentCount = enriched.length;
@@ -150,7 +169,10 @@ export default function FinancialReports() {
         .select('*', { count: 'exact', head: true })
         .eq('status', 'Occupied');
       const totalOccupied = tenantCount || 0;
-      const collectionRate = totalOccupied > 0 ? Math.round(((paidData?.length || 0) / totalOccupied) * 100) : 0;
+      const paidStalls = new Set((paidData || []).map(payment => payment.stall_id).filter(Boolean));
+      const collectionRate = totalOccupied > 0
+        ? Math.round((paidStalls.size / totalOccupied) * 100)
+        : 0;
 
       const { data: pendingBills } = await supabase
         .from('payments')
@@ -217,7 +239,7 @@ export default function FinancialReports() {
 
       const { data: annualRaw } = await supabase
         .from('payments')
-        .select('amount, penalty, month_covered')
+        .select('id, amount, penalty, month_covered')
         .eq('status', 'Paid')
         .gte('payment_date', `${selectedYear}-01-01`)
         .lte('payment_date', `${selectedYear}-12-31`);
@@ -227,7 +249,7 @@ export default function FinancialReports() {
       const grouped: Record<number, { rent: number; penalty: number; total: number; count: number }> = {};
 
       if (annualRaw) {
-        const uniqueAnnual = Array.from(new Map(annualRaw.map(p => [p.month_covered + p.amount, p])).values());
+        const uniqueAnnual = Array.from(new Map(annualRaw.map(p => [p.id, p])).values());
         
         uniqueAnnual.forEach(p => {
           if (!p.month_covered) return;

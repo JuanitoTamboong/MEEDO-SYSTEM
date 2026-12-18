@@ -38,6 +38,24 @@ const getStallStatusClass = (status: Stall['status']) => {
   return 'vacant';
 };
 
+const getSectionPrefix = (sectionName: string) => {
+  const firstWord = sectionName.trim().split(/\s+/)[0] || 'S';
+  return firstWord[0]?.toUpperCase() || 'S';
+};
+
+const getSectionNumber = (section: Section) => section.display_order + 1;
+
+const generateStallNumber = (section: Section, existingStalls: Stall[]) => {
+  const sectionPrefix = `${getSectionPrefix(section.section_name)}${getSectionNumber(section)}-`;
+  let nextNumber = 1;
+
+  while (existingStalls.some(stall => stall.stall_number === `${sectionPrefix}${String(nextNumber).padStart(3, '0')}`)) {
+    nextNumber++;
+  }
+
+  return `${sectionPrefix}${String(nextNumber).padStart(3, '0')}`;
+};
+
 export default function ManageStalls() {
   const [sections, setSections] = useState<Section[]>([]);
   const [stalls, setStalls] = useState<Stall[]>([]);
@@ -106,16 +124,11 @@ export default function ManageStalls() {
 
     try {
       const sectionIdNum = Number(newStall.sectionId);
-      const prefix = `S${sectionIdNum}`;
-      
+      const section = sections.find(s => s.id === sectionIdNum);
+      if (!section) throw new Error('The selected section no longer exists.');
+
       const existingStalls = stalls.filter(s => s.section_id === sectionIdNum);
-      let nextNum = 1;
-      let stallNumber = '';
-      while (true) {
-        stallNumber = `${prefix}-${String(nextNum).padStart(3, '0')}`;
-        if (!existingStalls.find(s => s.stall_number === stallNumber)) break;
-        nextNum++;
-      }
+      const stallNumber = generateStallNumber(section, existingStalls);
 
       const { data, error } = await supabase.from('stalls').insert([{
         stall_number: stallNumber,
