@@ -166,6 +166,29 @@
     color: #b91c1c !important;
 }
 
+.message-periods {
+    display: grid;
+    gap: 8px;
+    margin-top: 12px;
+    padding: 14px;
+    border: 1px solid rgba(203, 213, 225, 0.75);
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.88);
+}
+
+.message-periods > strong {
+    color: #334155;
+    font-size: 12px;
+}
+
+.message-period-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 12px;
+    color: #475569;
+    font-size: 12px;
+}
+
 .message-preview-section {
     padding: 22px 24px 24px;
     border-top: 1px solid #edf1f5;

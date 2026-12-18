@@ -1,56 +1,76 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams, useNavigate } from 'react-router-dom';
 import { supabase } from '../supabase/lib/supabase';
 import { recordAuditLog } from '../supabase/lib/audit';
-import { calculateRentalObligation } from '../lib/finance';
+import { calculateRentalObligation, getRentalCoverageEndDate } from '../lib/finance';
 import '../css/reminder.css';
+
+interface OutstandingPayment {
+  id: number;
+  amount: number;
+  amount_paid: number;
+  due_date: string;
+  grace_period_days: number | null;
+}
+
+interface StallRecord {
+  stall_number: string;
+}
+
+interface TenantRecord {
+  full_name: string | null;
+}
 
 export default function SendNotice() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const paymentId = searchParams.get('payment');
 
-  const [payment, setPayment] = useState<any>(null);
-  const [stall, setStall] = useState<any>(null);
-  const [tenant, setTenant] = useState<any>(null);
+  const [outstandingPayments, setOutstandingPayments] = useState<OutstandingPayment[]>([]);
+  const [stall, setStall] = useState<StallRecord | null>(null);
+  const [tenant, setTenant] = useState<TenantRecord | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [fetchError, setFetchError] = useState('');
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState('');
 
-  useEffect(() => {
-    if (!paymentId) {
-      navigate('/stall-monitoring');
-      return;
-    }
-    fetchData();
-  }, [paymentId, navigate]);
-
-  async function fetchData() {
+  const fetchData = useCallback(async () => {
+    if (!paymentId) return;
     try {
       // 1. Fetch Payment
-      const { data: paymentData } = await supabase
+      const { data: paymentData, error: paymentError } = await supabase
         .from('payments')
         .select('*')
         .eq('id', paymentId)
         .single();
-      setPayment(paymentData);
-
+      if (paymentError) throw paymentError;
       if (paymentData) {
+        const { data: outstandingData, error: outstandingError } = await supabase
+          .from('payments')
+          .select('id, amount, amount_paid, due_date, grace_period_days')
+          .eq('stall_id', paymentData.stall_id)
+          .neq('status', 'Paid')
+          .order('due_date', { ascending: true });
+        if (outstandingError) throw outstandingError;
+        setOutstandingPayments(outstandingData || []);
+
         // 2. Fetch Stall
-        const { data: stallData } = await supabase
+        const { data: stallData, error: stallError } = await supabase
           .from('stalls')
           .select('*')
           .eq('id', paymentData.stall_id)
           .single();
+        if (stallError) throw stallError;
         setStall(stallData);
 
         // 3. Fetch Active Tenant
-        const { data: tenantData } = await supabase
+        const { data: tenantData, error: tenantError } = await supabase
           .from('tenants')
           .select('*')
           .eq('stall_id', paymentData.stall_id)
           .eq('status', 'active')
           .maybeSingle();
+        if (tenantError) throw tenantError;
         setTenant(tenantData);
 
         // 4. Audit Log
@@ -58,55 +78,49 @@ export default function SendNotice() {
       }
     } catch (err) {
       console.error(err);
+      setFetchError(err instanceof Error ? err.message : 'An unexpected error occurred.');
     } finally {
       setIsLoading(false);
     }
-  }
+  }, [paymentId]);
+
+  useEffect(() => {
+    if (!paymentId) {
+      navigate('/stall-monitoring');
+      return;
+    }
+    const loadNotice = async () => {
+      await fetchData();
+    };
+    void loadNotice();
+  }, [paymentId, navigate, fetchData]);
 
   const tenantName = tenant?.full_name || 'Valued Tenant';
   const stallNumber = stall?.stall_number || '';
-  const amountDue = Number(payment?.amount || 0);
-  
-  // Calculate Penalty and Total Due
-  const penalty = Number(payment?.penalty) || calculateRentalObligation(
-   amountDue,
-   Number(payment?.amount_paid || 0),
-   payment?.due_date || null,
-   Number(payment?.grace_period_days || 3)
-  ).penalty;
+  const outstandingItems = outstandingPayments.map((item) => {
+    const coverageEndDate = getRentalCoverageEndDate(item.due_date);
+    const obligation = calculateRentalObligation(
+      item.amount,
+      item.amount_paid,
+      coverageEndDate,
+      item.grace_period_days || 3
+    );
+    const coverageStartDate = new Date(`${item.due_date}T00:00:00`);
+    const coveragePeriod = coverageEndDate && !Number.isNaN(coverageStartDate.getTime())
+      ? `${coverageStartDate.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })} to ${coverageEndDate.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}`
+      : 'Unknown coverage period';
+
+    return { coveragePeriod, ...obligation };
+  });
+  const amountDue = outstandingItems.reduce((sum, item) => sum + item.principal, 0);
+  const penalty = outstandingItems.reduce((sum, item) => sum + item.penalty, 0);
   const totalDue = amountDue + penalty;
-  
-  const dueDate = payment?.due_date || new Date().toISOString().split('T')[0];
-  const graceDays = payment?.grace_period_days || 3;
+  const daysOverdue = Math.max(0, ...outstandingItems.map((item) => item.overdueDays));
+  const periodLines = outstandingItems.map((item) =>
+    `- ${item.coveragePeriod}: PHP ${item.principal.toLocaleString(undefined, { minimumFractionDigits: 2 })} + PHP ${item.penalty.toLocaleString(undefined, { minimumFractionDigits: 2 })} penalty`
+  ).join('\n');
 
-  // 🛑 Calculate Coverage Period
-  let coveragePeriod = 'N/A';
-  if (payment?.due_date) {
-    const startObj = new Date(payment.due_date);
-    const endObj = new Date(startObj);
-    endObj.setMonth(endObj.getMonth() + 1);
-    
-    if (endObj.getDate() !== startObj.getDate()) {
-      endObj.setDate(0);
-    }
-
-    coveragePeriod = `${startObj.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })} to ${endObj.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}`;
-  }
-
-  // 🛑 Calculate Days Overdue ACCURATELY
-  const dueDateObj = new Date(dueDate);
-  const penaltyStartDate = new Date(dueDateObj);
-  penaltyStartDate.setDate(penaltyStartDate.getDate() + graceDays);
-  penaltyStartDate.setHours(0, 0, 0, 0); 
-
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  const diffTime = today.getTime() - penaltyStartDate.getTime();
-  const daysOverdue = diffTime > 0 ? Math.floor(diffTime / (1000 * 60 * 60 * 24)) : 0;
-
-  // 🛑 Updated Message to use Coverage Period
-  const message = `OFFICIAL NOTICE - OVERDUE ACCOUNT\n\nDear ${tenantName},\n\nThis is an official notice from MEEDO - Odiongan Public Market regarding your stall rental for Stall ${stallNumber}.\n\nCoverage Period: ${coveragePeriod}\nAmount Due: PHP ${amountDue.toLocaleString(undefined, {minimumFractionDigits: 2})}\nPenalty (25%): PHP ${penalty.toLocaleString(undefined, {minimumFractionDigits: 2})}\nTotal Amount Due: PHP ${totalDue.toLocaleString(undefined, {minimumFractionDigits: 2})}\nDays Overdue: ${daysOverdue} days\n\nPlease settle your account immediately at the market office to avoid further penalties or legal action.\n\nThank you for your prompt attention to this matter.\n\n- MEEDO Management`;
+  const message = `OFFICIAL NOTICE - OVERDUE ACCOUNT\n\nDear ${tenantName},\n\nThis is an official notice from MEEDO - Odiongan Public Market regarding your stall rental for Stall ${stallNumber}.\n\nOutstanding coverage periods:\n${periodLines}\n\nTotal amount due: PHP ${amountDue.toLocaleString(undefined, {minimumFractionDigits: 2})}\nTotal penalty (25%): PHP ${penalty.toLocaleString(undefined, {minimumFractionDigits: 2})}\nTotal amount payable: PHP ${totalDue.toLocaleString(undefined, {minimumFractionDigits: 2})}\nDays overdue: ${daysOverdue} days\n\nPlease settle your account immediately at the market office to avoid further penalties or legal action.\n\nThank you for your prompt attention to this matter.\n\n- MEEDO Management`;
 
   const handleCopy = async () => {
     setCopyError('');
@@ -152,6 +166,15 @@ export default function SendNotice() {
     );
   }
 
+  if (fetchError) {
+    return (
+      <div className="content-wrapper message-page">
+        <p className="message-error" role="alert">Unable to load the overdue notice: {fetchError}</p>
+        <Link to="/stall-monitoring" className="message-back">Back to stalls</Link>
+      </div>
+    );
+  }
+
   return (
     <div className="content-wrapper message-page message-page-notice">
       <header className="message-page-header">
@@ -179,7 +202,7 @@ export default function SendNotice() {
               <span>Stall</span><strong>{stallNumber || '—'}</strong>
             </div>
             <div className="message-fact">
-              <span>Coverage period</span><strong>{coveragePeriod}</strong>
+              <span>Coverage periods</span><strong>{outstandingItems.length}</strong>
             </div>
             <div className="message-fact">
               <span>Base amount</span><strong>₱{amountDue.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
@@ -190,6 +213,16 @@ export default function SendNotice() {
             <div className="message-fact message-fact-amount">
               <span>Total due</span><strong>₱{totalDue.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
             </div>
+          </div>
+          <div className="message-periods">
+            <strong>Outstanding periods</strong>
+            {outstandingItems.map((item, index) => (
+              <div className="message-period-row" key={`${item.coveragePeriod}-${index}`}>
+                <span>{item.coveragePeriod}</span>
+                <span>₱{item.principal.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                <span className="message-danger-text">+ ₱{item.penalty.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+              </div>
+            ))}
           </div>
         </section>
 
