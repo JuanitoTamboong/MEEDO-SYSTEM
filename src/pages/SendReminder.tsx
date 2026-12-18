@@ -14,6 +14,7 @@ export default function SendReminder() {
   const [payment, setPayment] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState('');
 
   useEffect(() => {
     if (!stallId) {
@@ -84,29 +85,30 @@ export default function SendReminder() {
     coveragePeriod = `${startObj.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })} to ${endObj.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}`;
   }
 
-  // Format WhatsApp Number
-  let waNumber = contactNumber.replace(/\D/g, '');
-  if (waNumber.length === 10 && waNumber.startsWith('9')) waNumber = '63' + waNumber;
-  if (waNumber.length === 11 && waNumber.startsWith('0')) waNumber = '63' + waNumber.substring(1);
-
   // Added the coverage period to the message
   const message = `Dear ${tenantName},\n\nThis is a friendly reminder from MEEDO - Odiongan Public Market that your monthly stall rental for Stall ${stallNumber} is due.\n\nCoverage Period: ${coveragePeriod}\nAmount Due: PHP ${Number(monthlyRent).toLocaleString(undefined, {minimumFractionDigits: 2})}\n\nPlease settle your payment at the market office before the due date to avoid penalties.\n\nThank you for your continued support!\n\n- MEEDO Management`;
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(message);
-    if (payment?.id) {
-      void supabase.from('payment_reminders')
-        .update({
-          recipient: contactNumber || tenantName,
-          channel: 'Manual',
-          delivery_status: 'Prepared',
-          delivery_result: 'Reminder copied to clipboard for manual delivery.'
-        })
-        .eq('payment_id', payment.id)
-        .then(() => undefined);
+  const handleCopy = async () => {
+    setCopyError('');
+    try {
+      await navigator.clipboard.writeText(message);
+      if (payment?.id) {
+        void supabase.from('payment_reminders')
+          .update({
+            recipient: contactNumber || tenantName,
+            channel: 'Manual',
+            delivery_status: 'Prepared',
+            delivery_result: 'Reminder copied to clipboard for manual delivery.'
+          })
+          .eq('payment_id', payment.id)
+          .then(() => undefined);
+      }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 3000);
+    } catch (error) {
+      console.error('Unable to copy the reminder message:', error);
+      setCopyError('Could not copy the message. Check browser clipboard permissions, then use Copy Message to Paste.');
     }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 3000);
   };
 
   // ==========================================
@@ -145,65 +147,85 @@ export default function SendReminder() {
   }
 
   return (
-    <div className="content-wrapper">
-      <div className="page-header">
-        <div>
-          <h1>Send Payment Reminder</h1>
-          <p>Review the message below, then choose how you want to send it to the tenant.</p>
+    <div className="content-wrapper message-page">
+      <header className="message-page-header">
+        <div className="message-page-title">
+          <span className="message-page-eyebrow"><i className="fa-solid fa-bell"></i> Tenant communications</span>
+          <h1>Payment reminder</h1>
+          <p>Review the payment details and prepare a friendly reminder for the tenant.</p>
         </div>
-        <div className="header-tools">
-          <Link to="/stall-monitoring" className="btn-secondary">
-            <i className="fa-solid fa-arrow-left"></i> Back
-          </Link>
-        </div>
-      </div>
+        <Link to="/stall-monitoring" className="message-back">
+          <i className="fa-solid fa-arrow-left"></i> Back to stalls
+        </Link>
+      </header>
 
-      <div className="form-container" style={{ maxWidth: '800px', margin: '0 auto' }}>
-        <div className="info-grid">
-          <div className="info-item"><span className="label">Tenant</span><span className="value">{tenantName}</span></div>
-          <div className="info-item"><span className="label">Stall #</span><span className="value">{stallNumber}</span></div>
-          <div className="info-item" style={{ gridColumn: 'span 2' }}><span className="label">Coverage Period</span><span className="value">{coveragePeriod}</span></div>
-          <div className="info-item"><span className="label">Amount Due</span><span className="value">₱{Number(monthlyRent).toLocaleString(undefined, {minimumFractionDigits: 2})}</span></div>
-          <div className="info-item"><span className="label">Contact</span><span className="value">{contactNumber || '—'}</span></div>
-        </div>
-
-        <div className="form-body">
-          <div className="message-preview-wrapper">
-            <div className="message-preview">{message}</div>
-          </div>
-
-          <div className="send-options">
-            <div className="send-row">
-              <a 
-                className={`btn-send btn-whatsapp ${!waNumber ? 'disabled' : ''}`} 
-                href={`https://wa.me/${waNumber}?text=${encodeURIComponent(message)}`} 
-                target="_blank" 
-                rel="noreferrer"
-                style={{ pointerEvents: waNumber ? 'auto' : 'none', opacity: waNumber ? 1 : 0.5 }}
-              >
-                <i className="fa-brands fa-whatsapp"></i> WhatsApp
-              </a>
-              <a 
-                className="btn-send btn-messenger" 
-                href="https://www.messenger.com/" 
-                target="_blank" 
-                rel="noreferrer"
-              >
-                <i className="fa-brands fa-facebook-messenger"></i> Messenger
-              </a>
+      <main className="message-card">
+        <section className="message-details" aria-labelledby="reminder-details-title">
+          <div className="message-section-heading">
+            <div>
+              <span className="message-section-kicker">Payment details</span>
+              <h2 id="reminder-details-title">Reminder for {tenantName}</h2>
             </div>
-            <button className="btn-send btn-copy" onClick={handleCopy}>
-              <i className="fa-regular fa-copy"></i> Copy Message to Clipboard
+            <span className="message-status"><i className="fa-solid fa-circle-info"></i> Due soon</span>
+          </div>
+          <div className="message-facts">
+            <div className="message-fact">
+              <span>Stall</span><strong>{stallNumber || '—'}</strong>
+            </div>
+            <div className="message-fact">
+              <span>Coverage period</span><strong>{coveragePeriod}</strong>
+            </div>
+            <div className="message-fact message-fact-amount">
+              <span>Amount due</span><strong>₱{Number(monthlyRent).toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+            </div>
+            <div className="message-fact">
+              <span>Contact number</span><strong>{contactNumber || 'Not provided'}</strong>
+            </div>
+          </div>
+        </section>
+
+        <section className="message-preview-section" aria-labelledby="reminder-preview-title">
+          <div className="message-section-heading">
+            <div>
+              <span className="message-section-kicker">Ready to send</span>
+              <h2 id="reminder-preview-title">Message preview</h2>
+            </div>
+            <span className="message-heading-icon" aria-hidden="true">
+              <i className="fa-regular fa-message"></i>
+            </span>
+          </div>
+          <div className="message-preview">{message}</div>
+        </section>
+
+        <footer className="message-actions">
+          <div className="message-action-copy">
+            <strong>Send through Messenger</strong>
+            <span>We’ll copy this message first. Find the tenant’s chat and paste it.</span>
+          </div>
+          <div className="message-action-buttons">
+            <a
+              className="message-button message-button-primary"
+              href="https://www.messenger.com/"
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Copy reminder and open Messenger"
+              onClick={() => void handleCopy()}
+            >
+              <i className="fa-brands fa-facebook-messenger"></i> Open Messenger
+            </a>
+            <button className="message-button message-button-secondary" onClick={handleCopy}>
+              <i className="fa-regular fa-copy"></i> Copy message
             </button>
           </div>
-          
-          {copied && (
-            <div className="copy-feedback" style={{ display: 'block' }}>
-              <i className="fa-solid fa-check-circle"></i> Message copied! You can now paste it.
-            </div>
-          )}
-        </div>
-      </div>
+        </footer>
+
+        {copied && (
+          <div className="message-feedback" role="status">
+            <i className="fa-solid fa-circle-check"></i> Reminder copied. Paste it into the tenant’s Messenger chat.
+          </div>
+        )}
+        {copyError && <div className="message-error" role="alert">{copyError}</div>}
+      </main>
     </div>
   );
 }

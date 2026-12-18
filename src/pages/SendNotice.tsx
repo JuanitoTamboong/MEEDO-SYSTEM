@@ -15,6 +15,7 @@ export default function SendNotice() {
   const [tenant, setTenant] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState('');
 
   useEffect(() => {
     if (!paymentId) {
@@ -77,7 +78,6 @@ export default function SendNotice() {
   
   const dueDate = payment?.due_date || new Date().toISOString().split('T')[0];
   const graceDays = payment?.grace_period_days || 3;
-  const contactNumber = tenant?.contact_number || '';
 
   // 🛑 Calculate Coverage Period
   let coveragePeriod = 'N/A';
@@ -105,18 +105,19 @@ export default function SendNotice() {
   const diffTime = today.getTime() - penaltyStartDate.getTime();
   const daysOverdue = diffTime > 0 ? Math.floor(diffTime / (1000 * 60 * 60 * 24)) : 0;
 
-  // Format WhatsApp Number
-  let waNumber = contactNumber.replace(/\D/g, '');
-  if (waNumber.length === 10 && waNumber.startsWith('9')) waNumber = '63' + waNumber;
-  if (waNumber.length === 11 && waNumber.startsWith('0')) waNumber = '63' + waNumber.substring(1);
-
   // 🛑 Updated Message to use Coverage Period
   const message = `OFFICIAL NOTICE - OVERDUE ACCOUNT\n\nDear ${tenantName},\n\nThis is an official notice from MEEDO - Odiongan Public Market regarding your stall rental for Stall ${stallNumber}.\n\nCoverage Period: ${coveragePeriod}\nAmount Due: PHP ${amountDue.toLocaleString(undefined, {minimumFractionDigits: 2})}\nPenalty (25%): PHP ${penalty.toLocaleString(undefined, {minimumFractionDigits: 2})}\nTotal Amount Due: PHP ${totalDue.toLocaleString(undefined, {minimumFractionDigits: 2})}\nDays Overdue: ${daysOverdue} days\n\nPlease settle your account immediately at the market office to avoid further penalties or legal action.\n\nThank you for your prompt attention to this matter.\n\n- MEEDO Management`;
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(message);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 3000);
+  const handleCopy = async () => {
+    setCopyError('');
+    try {
+      await navigator.clipboard.writeText(message);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 3000);
+    } catch (error) {
+      console.error('Unable to copy the notice message:', error);
+      setCopyError('Could not copy the notice. Check browser clipboard permissions, then use Copy Notice to Paste.');
+    }
   };
 
   if (isLoading) {
@@ -152,75 +153,88 @@ export default function SendNotice() {
   }
 
   return (
-    <div className="content-wrapper">
-      <div className="page-header">
-        <div>
-          <h1>Send Overdue Notice</h1>
-          <p>Review the official notice below before sending it to the tenant.</p>
+    <div className="content-wrapper message-page message-page-notice">
+      <header className="message-page-header">
+        <div className="message-page-title">
+          <span className="message-page-eyebrow"><i className="fa-solid fa-triangle-exclamation"></i> Tenant communications</span>
+          <h1>Overdue payment notice</h1>
+          <p>Review the outstanding balance and notice before contacting the tenant.</p>
         </div>
-        <div className="header-tools">
-          <Link to="/stall-monitoring" className="btn-secondary">
-            <i className="fa-solid fa-arrow-left"></i> Back
-          </Link>
-        </div>
-      </div>
+        <Link to="/stall-monitoring" className="message-back">
+          <i className="fa-solid fa-arrow-left"></i> Back to stalls
+        </Link>
+      </header>
 
-      <div className="form-container" style={{ maxWidth: '800px', margin: '0 auto', borderTop: '4px solid #ef4444' }}>
-        <div className="info-grid">
-          <div className="info-item"><span className="label">Tenant</span><span className="value">{tenantName}</span></div>
-          <div className="info-item"><span className="label">Stall #</span><span className="value">{stallNumber}</span></div>
-          <div className="info-item" style={{ gridColumn: 'span 2' }}><span className="label">Coverage Period</span><span className="value">{coveragePeriod}</span></div>
-          <div className="info-item"><span className="label">Base Amount</span><span className="value">₱{amountDue.toLocaleString(undefined, {minimumFractionDigits: 2})}</span></div>
-          <div className="info-item"><span className="label">Penalty (25%)</span><span className="value danger">+ ₱{penalty.toLocaleString(undefined, {minimumFractionDigits: 2})}</span></div>
-          <div className="info-item"><span className="label">Total Due</span><span className="value danger" style={{ fontSize: '16px' }}>₱{totalDue.toLocaleString(undefined, {minimumFractionDigits: 2})}</span></div>
-          <div className="info-item"><span className="label">Days Overdue</span><span className="value danger">{daysOverdue} days</span></div>
-        </div>
-
-        <div className="form-body">
-          <div className="message-preview-wrapper" style={{ background: '#f8fafc', border: '1px dashed #cbd5e1' }}>
-            <div className="message-preview" style={{ fontFamily: "'Courier New', monospace" }}>{message}</div>
+      <main className="message-card">
+        <section className="message-details" aria-labelledby="notice-details-title">
+          <div className="message-section-heading">
+            <div>
+              <span className="message-section-kicker">Outstanding payment</span>
+              <h2 id="notice-details-title">{tenantName}</h2>
+            </div>
+            <span className="message-status message-status-danger"><i className="fa-solid fa-triangle-exclamation"></i> {daysOverdue} days overdue</span>
           </div>
-
-          {!waNumber && (
-            <div className="no-contact" style={{ marginBottom: '24px' }}>
-              <i className="fa-solid fa-triangle-exclamation" style={{ fontSize: '18px' }}></i>
-              No valid contact number is on file. You can still copy the message below and send it manually.
+          <div className="message-facts">
+            <div className="message-fact">
+              <span>Stall</span><strong>{stallNumber || '—'}</strong>
             </div>
-          )}
-
-          <div className="send-options">
-            <div className="send-row">
-              <a 
-                className={`btn-send btn-whatsapp ${!waNumber ? 'disabled' : ''}`} 
-                href={`https://wa.me/${waNumber}?text=${encodeURIComponent(message)}`} 
-                target="_blank" 
-                rel="noreferrer"
-                style={{ pointerEvents: waNumber ? 'auto' : 'none', opacity: waNumber ? 1 : 0.5 }}
-              >
-                <i className="fa-brands fa-whatsapp"></i> WhatsApp
-              </a>
-              <a 
-                className="btn-send btn-messenger" 
-                href="https://www.messenger.com/" 
-                target="_blank" 
-                rel="noreferrer"
-                style={{ pointerEvents: waNumber ? 'auto' : 'none', opacity: waNumber ? 1 : 0.5 }}
-              >
-                <i className="fa-brands fa-facebook-messenger"></i> Messenger
-              </a>
+            <div className="message-fact">
+              <span>Coverage period</span><strong>{coveragePeriod}</strong>
             </div>
-            <button className="btn-send btn-copy" onClick={handleCopy}>
-              <i className="fa-regular fa-copy"></i> Copy Notice to Clipboard
+            <div className="message-fact">
+              <span>Base amount</span><strong>₱{amountDue.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+            </div>
+            <div className="message-fact">
+              <span>Penalty</span><strong className="message-danger-text">+ ₱{penalty.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+            </div>
+            <div className="message-fact message-fact-amount">
+              <span>Total due</span><strong>₱{totalDue.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+            </div>
+          </div>
+        </section>
+
+        <section className="message-preview-section" aria-labelledby="notice-preview-title">
+          <div className="message-section-heading">
+            <div>
+              <span className="message-section-kicker">Formal notice</span>
+              <h2 id="notice-preview-title">Message preview</h2>
+            </div>
+            <span className="message-heading-icon" aria-hidden="true">
+              <i className="fa-regular fa-message"></i>
+            </span>
+          </div>
+          <div className="message-preview">{message}</div>
+        </section>
+
+        <footer className="message-actions">
+          <div className="message-action-copy">
+            <strong>Send through Messenger</strong>
+            <span>We’ll copy this notice first. Find the tenant’s chat and paste it.</span>
+          </div>
+          <div className="message-action-buttons">
+            <a
+              className="message-button message-button-primary"
+              href="https://www.messenger.com/"
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Copy notice and open Messenger"
+              onClick={() => void handleCopy()}
+            >
+              <i className="fa-brands fa-facebook-messenger"></i> Open Messenger
+            </a>
+            <button className="message-button message-button-secondary" onClick={handleCopy}>
+              <i className="fa-regular fa-copy"></i> Copy notice
             </button>
           </div>
-          
-          {copied && (
-            <div className="copy-feedback" style={{ display: 'block' }}>
-              <i className="fa-solid fa-check-circle"></i> Notice copied! You can now paste it.
-            </div>
-          )}
-        </div>
-      </div>
+        </footer>
+
+        {copied && (
+          <div className="message-feedback" role="status">
+            <i className="fa-solid fa-circle-check"></i> Notice copied. Paste it into the tenant’s Messenger chat.
+          </div>
+        )}
+        {copyError && <div className="message-error" role="alert">{copyError}</div>}
+      </main>
     </div>
   );
 }

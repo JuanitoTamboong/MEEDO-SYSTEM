@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../supabase/lib/supabase';
-import { calculateRentalObligation } from '../lib/finance';
+import { calculateRentalObligation, getRentalCoverageEndDate } from '../lib/finance';
 import { getStallPaymentStatus } from '../lib/stall-payment-status';
 import { Pagination } from '../components/Pagination';
 import { usePaginatedItems } from '../lib/usePaginatedItems';
@@ -22,14 +22,15 @@ interface Stall {
 
 interface OverduePayment {
   id: number;
+  stall_id: number;
   stall_number: string;
   tenant_name: string | null;
   section_name: string | null;
   amount: number;
-  amount_paid: number;
-  due_date: string;
+  due_date: Date | null;
   penalty: number;
   grace_period_days: number;
+  total_due: number;
 }
 
 export default function StallMonitoring() {
@@ -125,56 +126,60 @@ export default function StallMonitoring() {
 
       setStalls(mappedStalls);
 
-      const dynamicOverdue = (paymentsData || []).filter((payment) => {
-        if (payment.status === 'Paid') return false;
+      const overdueAccounts = new Map<number, OverduePayment & { has_overdue: boolean }>();
+      (paymentsData || []).forEach((payment) => {
+        if (payment.status === 'Paid') return;
 
-        const tenant = tenantsData?.find(t => t.stall_id === payment.stall_id);
-        const fixedDay = tenant?.registration_date ? new Date(tenant.registration_date).getDate() : 5;
-        
-        const startObj = new Date(payment.month_covered);
-        startObj.setDate(fixedDay);
-        const endObj = new Date(startObj);
-        endObj.setMonth(endObj.getMonth() + 1);
-
-        const graceDays = payment.grace_period_days || 3;
-        const penaltyStartDate = new Date(endObj);
-        penaltyStartDate.setDate(penaltyStartDate.getDate() + graceDays);
-        penaltyStartDate.setHours(0, 0, 0, 0);
-
-        return today > penaltyStartDate;
-      });
-
-      const mappedOverdue: OverduePayment[] = dynamicOverdue.map((payment) => {
+        const coverageEndDate = getRentalCoverageEndDate(payment.due_date);
+        const gracePeriodDays = payment.grace_period_days || 3;
+        const obligation = calculateRentalObligation(
+          payment.amount,
+          payment.amount_paid,
+          coverageEndDate,
+          gracePeriodDays
+        );
         const stall = stallsData?.find(
           (item) => item.id === payment.stall_id
         );
         const section = sectionsData?.find(
           (item) => item.id === stall?.section_id
         );
-        
-        const obligation = calculateRentalObligation(
-          payment.amount,
-          payment.amount_paid,
-          payment.due_date,
-          payment.grace_period_days || 3
-        );
-        const computedPenalty = Number(payment.penalty) || obligation.penalty;
-        const alreadyPaid = Number(payment.amount_paid) || 0;
+        let account = overdueAccounts.get(payment.stall_id);
+        if (!account) {
+          account = {
+            id: payment.id,
+            stall_id: payment.stall_id,
+            stall_number: stall?.stall_number || '—',
+            tenant_name: payment.tenant_name || null,
+            section_name: section?.section_name || null,
+            amount: 0,
+            due_date: null,
+            penalty: 0,
+            grace_period_days: gracePeriodDays,
+            total_due: 0,
+            has_overdue: false
+          };
+          overdueAccounts.set(payment.stall_id, account);
+        }
 
-        return {
-          id: payment.id,
-          stall_number: stall?.stall_number || '—',
-          tenant_name: payment.tenant_name || null,
-          section_name: section?.section_name || null,
-          amount: payment.amount,
-          amount_paid: alreadyPaid,
-          due_date: payment.due_date,
-          penalty: computedPenalty,
-          grace_period_days: payment.grace_period_days || 3
-        };
+        account.amount += obligation.principal;
+        if (obligation.overdueDays > 0 && coverageEndDate) {
+          if (!account.has_overdue || !account.due_date || coverageEndDate < account.due_date) {
+            account.id = payment.id;
+            account.due_date = coverageEndDate;
+            account.grace_period_days = gracePeriodDays;
+          }
+          account.penalty += obligation.penalty;
+          account.has_overdue = true;
+        }
+        account.total_due = account.amount + account.penalty;
       });
 
-      setOverdueList(mappedOverdue);
+      const overdueList: OverduePayment[] = [];
+      overdueAccounts.forEach(({ has_overdue, ...account }) => {
+        if (has_overdue) overdueList.push(account);
+      });
+      setOverdueList(overdueList);
       setSections([
         ...new Set((sectionsData || []).map((section) => section.section_name))
       ]);
@@ -626,14 +631,14 @@ export default function StallMonitoring() {
                   const todayForCalc = new Date();
                   todayForCalc.setHours(0, 0, 0, 0);
 
-                  const penaltyStartDate = new Date(overdue.due_date);
+                  const penaltyStartDate = overdue.due_date
+                    ? new Date(overdue.due_date)
+                    : todayForCalc;
                   penaltyStartDate.setDate(penaltyStartDate.getDate() + overdue.grace_period_days);
                   penaltyStartDate.setHours(0, 0, 0, 0);
 
                   const diffTime = todayForCalc.getTime() - penaltyStartDate.getTime();
                   const daysOverdue = Math.max(0, Math.floor(diffTime / (1000 * 60 * 60 * 24)));
-
-                  const totalDue = Number(overdue.amount) + Number(overdue.penalty);
 
                   return (
                     <tr key={overdue.id}>
@@ -646,11 +651,11 @@ export default function StallMonitoring() {
                       <td>{overdue.section_name || '—'}</td>
                       <td>₱{formatCurrency(overdue.amount)}</td>
                       <td>
-                        {new Date(overdue.due_date).toLocaleDateString('en-US', {
+                        {overdue.due_date?.toLocaleDateString('en-US', {
                           month: 'short',
                           day: 'numeric',
                           year: 'numeric'
-                        })}
+                        }) || '—'}
                       </td>
                       <td>{daysOverdue} days</td>
                       <td className="penalty-amount">
@@ -658,7 +663,7 @@ export default function StallMonitoring() {
                       </td>
                       <td>
                         <strong className="total-due">
-                          ₱{formatCurrency(totalDue)}
+                          ₱{formatCurrency(overdue.total_due)}
                         </strong>
                       </td>
                       <td>

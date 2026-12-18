@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams, useNavigate } from 'react-router-dom';
 import { supabase } from '../supabase/lib/supabase';
 import { recordAuditLog } from '../supabase/lib/audit';
-import { calculateRentalObligation } from '../lib/finance';
+import { calculateRentalObligation, getRentalCoverageEndDate } from '../lib/finance';
 import { Pagination } from '../components/Pagination';
 import { usePaginatedItems } from '../lib/usePaginatedItems';
 import '../css/stall-details.css';
@@ -141,51 +141,27 @@ export default function StallDetails() {
         .order('month_covered', { ascending: true });
 
       if (historyData) {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-
         const unpaid = historyData.filter((p: any) => p.status !== 'Paid');
         const paid = historyData.filter((p: any) => p.status === 'Paid');
 
         const processedUnpaid = unpaid.map((bill: any) => {
-          const fixedDay = activeTenant?.registration_date ? new Date(activeTenant.registration_date).getDate() : 5;
-          
-          const startObj = new Date(bill.month_covered);
-          startObj.setDate(fixedDay);
-          
-          const endObj = new Date(startObj);
-          endObj.setMonth(endObj.getMonth() + 1);
-          
           const graceDays = bill.grace_period_days || 3;
-          const penaltyStartDate = new Date(endObj);
-          penaltyStartDate.setDate(penaltyStartDate.getDate() + graceDays);
-
-          let penaltyAmount = Number(bill.penalty) || 0;
-          let newStatus = bill.status;
-
-          const alreadyPaid = Number(bill.amount_paid) || 0;
-          const baseAmount = Number(bill.amount);
-
-          if (today > penaltyStartDate && bill.status === 'Pending' && penaltyAmount === 0) {
-            penaltyAmount = calculateRentalObligation(
-              bill.amount,
-              bill.amount_paid,
-              bill.due_date,
-              bill.grace_period_days || 3
-            ).penalty;
-            newStatus = 'Overdue';
-          }
-
-          const totalDue = baseAmount + penaltyAmount;
-          const remaining = Math.max(0, totalDue - alreadyPaid);
+          const coverageEndDate = getRentalCoverageEndDate(bill.due_date);
+          const obligation = calculateRentalObligation(
+            bill.amount,
+            bill.amount_paid,
+            coverageEndDate,
+            graceDays
+          );
+          const newStatus = obligation.overdueDays > 0 ? 'Overdue' : 'Pending';
 
           return {
             ...bill,
             status: newStatus,
-            penalty: penaltyAmount,
-            total_due: totalDue,
-            amount_paid: alreadyPaid,
-            remaining
+            penalty: obligation.penalty,
+            total_due: Number(bill.amount) + obligation.penalty,
+            amount_paid: Number(bill.amount_paid) || 0,
+            remaining: obligation.totalDue
           };
         });
 

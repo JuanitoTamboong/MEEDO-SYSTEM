@@ -5,6 +5,26 @@ export interface RentalObligation {
   overdueDays: number;
 }
 
+export function getRentalCoverageEndDate(
+  billingStartDate: string | Date | null
+): Date | null {
+  if (!billingStartDate) return null;
+
+  const start = typeof billingStartDate === 'string'
+    ? new Date(`${billingStartDate.split('T')[0]}T00:00:00`)
+    : new Date(billingStartDate);
+  if (Number.isNaN(start.getTime())) return null;
+
+  const coverageEnd = new Date(start.getFullYear(), start.getMonth() + 1, 1);
+  const lastDayOfEndMonth = new Date(
+    coverageEnd.getFullYear(),
+    coverageEnd.getMonth() + 1,
+    0
+  ).getDate();
+  coverageEnd.setDate(Math.min(start.getDate(), lastDayOfEndMonth));
+  return coverageEnd;
+}
+
 export function calculateRentalObligation(
   amount: number,
   amountPaid: number,
